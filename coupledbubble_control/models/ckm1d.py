@@ -23,12 +23,12 @@ from .buffers import (
     DenseOutputBuffer,
     BufferOps)
 
-from ..backends import BackendName, KernelVariant, CUDAOpts
+from ..backends import BackendName, KernelVariant, CUDAOpts, CPUOpts
 
 
 class CKM1D(Model):
-    _available_backends = (BackendName.NUMBA, BackendName.CUPY)
-    _kernel_variants = (KernelVariant.SHARED, )
+    _available_backends = (BackendName.NUMBA, BackendName.CUPY, BackendName.NUMBA_CPU)
+    _kernel_variants = (KernelVariant.SHARED, KernelVariant.BATCHED)
     def __init__(
             self,
             num_systems: int,
@@ -52,7 +52,8 @@ class CKM1D(Model):
             compiler: Literal["nvrtc", "nvcc"] = "nvcc",
             max_registers: Optional[int] = None,
             fastmath: bool = True,
-            cuda_mode: Literal["debug", "profile", "release"] = "release"
+            cuda_mode: Literal["debug", "profile", "release"] = "release",
+            cpu_opts: Optional[CPUOpts] = None
             ) -> None:
         
         # INITIALIZE SPECIFICATIONS
@@ -81,6 +82,11 @@ class CKM1D(Model):
             fastmath = fastmath,
             max_registerts=max_registers,
             compiler = compiler
+        )
+
+        self._cpu_opts = (
+            cpu_opts if cpu_opts is not None
+            else CPUOpts()
         )
 
         self._solver_spec = SolverSpec()
@@ -249,6 +255,24 @@ class CKM1D(Model):
                 self._cuda_opts
             )
             return partial(solver, kernel=kernel)
+        if b in self._available_backends and b == BackendName.NUMBA_CPU:
+            from ..backends.numba_cpu.system_definitions.ckm1d_def_np import make_model
+            from ..backends.numba_cpu.rkck45_coupled_cpu_stepper import make_kernel
+            from ..backends.numba_cpu.rkck45_coupled_cpu_solver import solver
+
+            if v != KernelVariant.BATCHED:
+                raise NotImplementedError(
+                    "CPU backend requires BATCHED variant"
+                )
+            ode_fun = make_model(self._model_spec, self._execution_spec, self._solver_spec,
+                                self._cpu_opts)
+
+            kernel = make_kernel(ode_fun,
+                self._model_spec, self._execution_spec, self._solver_spec,
+                self._cpu_opts)
+
+            return partial(solver, kernel=kernel, cpu_opts=self._cpu_opts)
+            
         else:
             raise NotImplementedError
 

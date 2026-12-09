@@ -27,8 +27,10 @@ def make_model(model_spec, execution_spec, solver_spec,
     LIN_ATOL2 = np.float64(LIN_ATOL * LIN_ATOL)
     LIN_RTOL2 = np.float64(LIN_RTOL * LIN_RTOL)
 
-    if cpu_opts is not None:
-        ODE_KWARGS.update(asdict(cpu_opts))
+    ODE_KWARGS = {
+        "fastmath": cpu_opts.fastmath,
+        "error_model": "numpy",
+    }
 
 
     if AC == "SW_N":
@@ -215,3 +217,5 @@ def make_model(model_spec, execution_spec, solver_spec,
             - 3.0*x2*rx0*x3,
             0.0
         )
+
+    return ode_fun
