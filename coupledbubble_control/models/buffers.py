@@ -72,9 +72,8 @@ class BufferSet:
 
 
 class BufferOps:
-    def __init__(self, backend = None) -> None:
-        self.backend = backend  # NUMBA, CUPY, None
-        # None --> numpy array
+    def __init__(self, backend = BackendName.NUMBA_CPU) -> None:
+        self.backend = backend  # NUMBA, CUPY, NUMBA_CPU
 
     
     # -- alloc not used --
@@ -167,7 +166,7 @@ class BufferOps:
             return cuda.to_device(host, stream=stream)
         elif self.backend == BackendName.CUPY:
             return cp.asarray(host)
-        else:
+        elif self.backend == BackendName.NUMBA_CPU:
             return host
 
 
@@ -178,7 +177,7 @@ class BufferOps:
         elif self.backend == BackendName.CUPY:
             # CuPy-nál a .set() a legegyszerűbb host->device-re
             dst.set(src)
-        else:
+        elif self.backend == BackendName.NUMBA_CPU:
             np.copyto(dst, src)
 
 
@@ -188,7 +187,7 @@ class BufferOps:
             src.copy_to_host(dst, stream=stream)
         elif self.backend == BackendName.CUPY:
             src.get(out=dst)
-        else:
+        elif self.backend == BackendName.NUMBA_CPU:
             np.copyto(dst, src)
 
 
@@ -197,4 +196,6 @@ class BufferOps:
             return cuda.device_array(shape, dtype)
         elif self.backend == BackendName.CUPY:
             return cp.empty(shape, dtype)
+        elif self.backend == BackendName.NUMBA_CPU:
+            return np.empty(shape, dtype)
     

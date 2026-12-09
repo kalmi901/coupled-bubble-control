@@ -4,10 +4,12 @@ from enum import Enum
 class BackendName(str, Enum):
     CUPY        = "cupy"
     NUMBA       = "numba"
+    NUMBA_CPU   = "numba_cpu"
 
 class KernelVariant(str, Enum):
     WARP       = "warp"
     SHARED     = "shared"
+    BATCHED    = "batched"  # CPU-only
 
 
 def get_current_device_name() -> str:
