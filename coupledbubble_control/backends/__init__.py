@@ -1,4 +1,5 @@
 from .cuda_opts import CUDAOpts
+from .cpu_opts import CPUOpts
 from enum import Enum
 
 class BackendName(str, Enum):

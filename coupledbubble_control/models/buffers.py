@@ -167,7 +167,7 @@ class BufferOps:
         elif self.backend == BackendName.CUPY:
             return cp.asarray(host)
         elif self.backend == BackendName.NUMBA_CPU:
-            return host
+            return host.copy()  # Ez szándékos copy itt
 
 
     def _copy_h2d(self, src, dst, stream=None):
