@@ -32,7 +32,6 @@ def make_kernel(
     # --- Execution Configuration ---
     UPS = execution_spec.ups
     NDO = execution_spec.ndo
-    BATCH = cpu_opts.batch_size
 
     # --- Solver Configuration ---
     MIN_STEP = solver_spec.min_step
@@ -40,9 +39,6 @@ def make_kernel(
 
     ATOL = solver_spec.atol
     RTOL = solver_spec.rtol
-
-    if BATCH < 1:
-        raise ValueError("batch_size must be >= 1")
 
     # --- Cash-Karp Coefficients ---
     a2, a3, a4, a5, a6 = A
@@ -451,6 +447,7 @@ def make_kernel(
     @nb.njit(parallel=cpu_opts.parallel)
     def rkck45_coupled_solver(
             max_steps,
+            batch_size,
             # State
             g_actual_time,
             g_time_end,
@@ -473,12 +470,12 @@ def make_kernel(
 
         NS = g_actual_time.size
 
-        num_batches = (NS + BATCH - 1) // BATCH
+        num_batches = (NS + batch_size - 1) // batch_size
 
         for batch_id in nb.prange(num_batches):
 
-            lo = batch_id * BATCH
-            hi = min(lo + BATCH, NS)
+            lo = batch_id * batch_size
+            hi = min(lo + batch_size, NS)
 
             integrate_batch(
                 lo, hi,

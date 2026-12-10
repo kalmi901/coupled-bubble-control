@@ -30,6 +30,15 @@ def solver(
     if max_steps < 1:
         raise ValueError("max_steps must be >= 1")
 
+    batch_size = (
+        cpu_opts.batch_size
+        if cpu_opts is not None
+        else 32
+    )
+
+    if batch_size < 1:
+        raise ValueError("batch_size must be >= 1")
+
     # Save current Numba thread configuration
     previous_num_threads = nb.get_num_threads()
 
@@ -64,6 +73,7 @@ def solver(
 
         kernel(
             max_steps,
+            batch_size,
             # State
             d_buffers.state.actual_time,
             d_buffers.state.time_end,

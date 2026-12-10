@@ -11,7 +11,7 @@ P0 = MaterialProperties.P0
 
 if __name__ == "__main__":
 
-    NS = 4
+    NS = 1024
     UPS = 2
     NK = 1
     AC = "SW_N"
@@ -63,6 +63,24 @@ if __name__ == "__main__":
     model.runtime.host_buffers.state.actual_state[1, :, 0] = -0.1
     model.runtime.host_buffers.state.actual_state[1, :, 1] =  0.1
 
-    kernel_times = model.solve(benchmark=True, debug=True)
+    print("WARM-UP / JIT COMPILATION")
+
+    kernel_times = model.solve(
+        benchmark=True,
+        debug=True,
+        sync_from_host=True
+    )
 
     print(kernel_times)
+
+    print("BENCHMARK")
+
+    for i in range(10):
+
+        kernel_times = model.solve(
+            benchmark=True,
+            debug=False,
+            sync_from_host=True
+        )
+
+        print(f"Run {i+1:02d}: {kernel_times[0]*1000:.3f} ms")
