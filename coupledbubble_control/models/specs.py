@@ -70,6 +70,13 @@ class SolverSpec:
     lin_relaxation: float = 2.0 / 3.0
     etol: float = 1.0e-5
 
+    # only for numba_cpu
+    lin_solver: Literal[
+        "matrix_free",
+        "dense_lapack",
+        "dense_gauss"
+    ] = "matrix_free"
+
 
 # Helpers to map layour entries
 @dataclass(frozen=True)

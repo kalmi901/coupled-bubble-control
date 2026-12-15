@@ -20,6 +20,7 @@ from ..common.solver_status import (
 
 def make_kernel(
         ode_fun,
+        make_workspace,
         model_spec,
         execution_spec,
         solver_spec,
@@ -70,6 +71,7 @@ def make_kernel(
             g_unit_params,
             g_system_params,
             g_control_params,
+            g_coupling_matrices,
             # Dense output
             g_dense_index,
             g_dense_time,
@@ -99,6 +101,16 @@ def make_kernel(
 
         sp = g_system_params[:, lo:hi].copy()
         cp = g_control_params[:, lo:hi].copy()
+
+        # Global layout:
+        # (NCM, source, NS, target)
+        #
+        # Local layout:
+        # (NCM, target, source, B)
+
+        cm = g_coupling_matrices[
+            :, :UPS, lo:hi, :UPS
+        ].transpose(0, 3, 1, 2).copy()
 
         t = g_actual_time[lo:hi].copy()
         dt = g_time_step[lo:hi].copy()
@@ -174,6 +186,9 @@ def make_kernel(
 
         h = np.zeros(B, dtype=np.float64)
 
+        # Model-specific workspace
+        workspace = make_workspace(B)
+
         # ----------------------------------------------------
         # ---------------- MAIN SOLVER LOOP ------------------
         # ----------------------------------------------------
@@ -222,7 +237,8 @@ def make_kernel(
                 t_eval,
                 x,
                 k1,
-                up, sp, cp
+                up, sp, cp, cm,
+                workspace
             )
 
             # ------ k2 ------
@@ -233,7 +249,8 @@ def make_kernel(
                 t_eval + a2 * h,
                 x_temp,
                 k2,
-                up, sp, cp
+                up, sp, cp, cm,
+                workspace
             )
 
             # ------ k3 ------
@@ -244,7 +261,8 @@ def make_kernel(
                 t_eval + a3 * h,
                 x_temp,
                 k3,
-                up, sp, cp
+                up, sp, cp, cm,
+                workspace
             )
 
             # ------ k4 ------
@@ -255,7 +273,8 @@ def make_kernel(
                 t_eval + a4 * h,
                 x_temp,
                 k4,
-                up, sp, cp
+                up, sp, cp, cm,
+                workspace
             )
 
             # ------ k5 ------
@@ -266,7 +285,8 @@ def make_kernel(
                 t_eval + a5 * h,
                 x_temp,
                 k5,
-                up, sp, cp
+                up, sp, cp, cm,
+                workspace
             )
 
             # ------ k6 ------
@@ -279,7 +299,8 @@ def make_kernel(
                 t_eval + a6 * h,
                 x_temp,
                 k6,
-                up, sp, cp
+                up, sp, cp, cm,
+                workspace
             )
 
             # - CANDIDATE STATE -
@@ -458,6 +479,7 @@ def make_kernel(
             g_unit_params,
             g_system_params,
             g_control_params,
+            g_coupling_matrices,
             # Dense output
             g_dense_index,
             g_dense_time,
@@ -490,6 +512,7 @@ def make_kernel(
                 g_unit_params,
                 g_system_params,
                 g_control_params,
+                g_coupling_matrices,
                 # Dense output
                 g_dense_index,
                 g_dense_time,

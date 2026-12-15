@@ -84,6 +84,7 @@ def solver(
             d_buffers.params.unit_params,
             d_buffers.params.system_params,
             d_buffers.params.control_params,
+            d_buffers.params.coupling_matrices,
             # Dense output
             d_buffers.dense.dense_index,
             d_buffers.dense.dense_time,

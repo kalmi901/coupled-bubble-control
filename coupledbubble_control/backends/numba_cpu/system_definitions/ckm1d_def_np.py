@@ -3,6 +3,10 @@ from dataclasses import asdict
 import numpy as np
 import numba as nb
 from ...cpu_opts import CPUOpts
+from .ckm1d_coupling import (
+    make_coupling,
+    make_dense_lapack
+)
 
 TWO_PI = 2.0 * np.pi
 
@@ -19,6 +23,9 @@ def make_model(model_spec, execution_spec, solver_spec,
     TILE = execution_spec.tile
     UPS = execution_spec.ups
 
+    NCF = model_spec.ncf
+    NCT = model_spec.nct
+
     LIN_ATOL = solver_spec.lin_atol
     LIN_RTOL = solver_spec.lin_rtol
     LIN_MAX_ITER = solver_spec.lin_max_iter
@@ -31,6 +38,37 @@ def make_model(model_spec, execution_spec, solver_spec,
         "fastmath": cpu_opts.fastmath,
         "error_model": "numpy",
     }
+
+    explicit_coupling, assemble_matrix = make_coupling(
+        UPS,
+        fastmath=cpu_opts.fastmath
+    )
+
+    if solver_spec.lin_solver == "dense_lapack":
+        implicit_coupling, make_linear_workspace = (
+            make_dense_lapack(
+                UPS,
+                assemble_matrix
+            )
+        )
+    else:
+        raise NotImplementedError(
+            f"CPU linear solver not implemented: "
+            f"{solver_spec.lin_solver}"
+        )
+
+    @nb.njit
+    def make_workspace(B):
+        cpf = np.empty(
+            (NCF, UPS, B),
+            dtype=np.float64
+        )
+        cpt = np.empty(
+            (NCT, UPS, B),
+            dtype=np.float64
+        )
+        lin_ws = make_linear_workspace(B)
+        return cpf, cpt, lin_ws
 
 
     if AC == "SW_N":
@@ -167,17 +205,28 @@ def make_model(model_spec, execution_spec, solver_spec,
     def ode_fun(
             active,
             t, x, dx,
-            up, sp, cp
+            up, sp, cp, cm,
+            workspace
         ):
         """
-            t       # (B,)
-            x       # (SD, UPS, B)
-            dx      # (SD, UPS, B)
-            up      # (NUP, UPS, B)
-            sp      # (NSP, B)
-            cp      # (NCP, B)
-            active  # (B,)
+            t       : (B,)
+            x       : (SD, UPS, B)
+            dx      : (SD, UPS, B)
+
+            up      : (NUP, UPS, B)
+            sp      : (NSP, B)
+            cp      : (NCP, B)
+            cm      : (NCM, UPS, UPS, B)
+
+            active  : (B,)
+
+            workspace:
+                cpf
+                cpt
+                lin_ws
         """
+
+        cpf, cpt, lin_ws = workspace
 
         x0 = np.where(active, x[0], 1.0)
         x1 = np.where(active, x[1], 0.0)
@@ -218,4 +267,45 @@ def make_model(model_spec, execution_spec, solver_spec,
             0.0
         )
 
-    return ode_fun
+        # - COUPLING FACTORS -
+        cpf[0] = rD
+        cpf[1] = x3 * rD
+        cpf[2] = x2 * rx0
+        cpf[3] = rx0 * rx0
+
+        # - COUPLING TERMS -
+        x02 = x0 * x0
+        x03 = x02 * x0
+
+        x22 = x2 * x2
+        x32 = x3 * x3
+
+        cpt[0] = x0 * x22
+        cpt[1] = x02 * x2
+        cpt[2] = x02 * x2 * x3
+        cpt[3] = x03 * x3
+        cpt[4] = x03 * x32
+        cpt[5] = x02
+        cpt[6] = x03
+        cpt[7] = x1
+
+        # - EXPLICIT COUPLING -
+        explicit_coupling(
+            active,
+            dx,
+            cpf,
+            cpt,
+            cm
+        )
+
+        # - IMPLICIT COUPLING -
+        implicit_coupling(
+            active,
+            dx,
+            cpf,
+            cpt,
+            cm,
+            lin_ws
+        )
+
+    return ode_fun, make_workspace

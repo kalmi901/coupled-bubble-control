@@ -53,7 +53,8 @@ class CKM1D(Model):
             max_registers: Optional[int] = None,
             fastmath: bool = True,
             cuda_mode: Literal["debug", "profile", "release"] = "release",
-            cpu_opts: Optional[CPUOpts] = None
+            cpu_opts: Optional[CPUOpts] = None,
+            lin_solver: Optional[Literal["matrix_free", "dense_lapack", "dense_gauss"]] = None
             ) -> None:
         
         # INITIALIZE SPECIFICATIONS
@@ -89,7 +90,17 @@ class CKM1D(Model):
             else CPUOpts()
         )
 
-        self._solver_spec = SolverSpec()
+        if lin_solver is None:
+            lin_solver = (
+                "dense_lapack"
+                if backend == BackendName.NUMBA_CPU
+                else "matrix_free"
+            )
+        if backend != BackendName.NUMBA_CPU:
+            if lin_solver != "matrix_free":
+                raise NotImplementedError("GPU backends currently require matrix_free")
+
+        self._solver_spec = SolverSpec(lin_solver=lin_solver)
         self.runtime = ModelRuntime(backend, variant)
         self.buffer_ops = BufferOps(backend)
 
@@ -264,10 +275,10 @@ class CKM1D(Model):
                 raise NotImplementedError(
                     "CPU backend requires BATCHED variant"
                 )
-            ode_fun = make_model(self._model_spec, self._execution_spec, self._solver_spec,
+            ode_fun, make_workspace = make_model(self._model_spec, self._execution_spec, self._solver_spec,
                                 self._cpu_opts)
 
-            kernel = make_kernel(ode_fun,
+            kernel = make_kernel(ode_fun, make_workspace,
                 self._model_spec, self._execution_spec, self._solver_spec,
                 self._cpu_opts)
 
