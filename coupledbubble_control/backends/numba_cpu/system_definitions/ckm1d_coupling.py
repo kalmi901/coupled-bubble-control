@@ -3,8 +3,6 @@ from __future__ import annotations
 import numpy as np
 import numba as nb
 
-from ..linalg.lapack import solve_inplace
-
 
 # --------------------------------------------------------
 # ---------------- DISTANCE FUNCTIONS --------------------
@@ -209,12 +207,13 @@ def make_coupling(UPS, fastmath=False):
 
 
 # --------------------------------------------------------
-# ---------------- DENSE LAPACK ADAPTER ------------------
+# ---------------- DENSE SOLVER ADAPTER ------------------
 # --------------------------------------------------------
 
-def make_dense_lapack(
+def make_dense_solver(
         UPS,
-        assemble_matrix
+        assemble_matrix,
+        linear_solve
     ):
 
     M = 2 * UPS
@@ -224,9 +223,8 @@ def make_dense_lapack(
         """
         One dense matrix and RHS vector per batch.
 
-        Since the LAPACK solves are performed sequentially
-        within a batch, the workspace can be reused for
-        each environment.
+        The workspace is reused across environments
+        and RK stages.
         """
 
         A = np.empty((M, M), dtype=np.float64)
@@ -263,15 +261,16 @@ def make_dense_lapack(
 
             # Assemble b
             for i in range(UPS):
+
                 b[i] = dx[2, i, e]
                 b[UPS + i] = dx[3, i, e]
 
             # Solve A @ v = b
-            # The solution is written back into b.
-            solve_inplace(A, b)
+            linear_solve(A, b)
 
-            # Update radial and translational accelerations
+            # Update accelerations
             for i in range(UPS):
+
                 dx[2, i, e] = b[i]
                 dx[3, i, e] = b[UPS + i]
 

@@ -5,8 +5,11 @@ import numba as nb
 from ...cpu_opts import CPUOpts
 from .ckm1d_coupling import (
     make_coupling,
-    make_dense_lapack
+    make_dense_solver
 )
+
+from ..linalg.lapack import solve_inplace as lapack_solve
+from ..linalg.gauss_elimination import solve_inplace as gauss_solve
 
 TWO_PI = 2.0 * np.pi
 
@@ -46,9 +49,18 @@ def make_model(model_spec, execution_spec, solver_spec,
 
     if solver_spec.lin_solver == "dense_lapack":
         implicit_coupling, make_linear_workspace = (
-            make_dense_lapack(
+            make_dense_solver(
                 UPS,
-                assemble_matrix
+                assemble_matrix,
+                lapack_solve
+            )
+        )
+    elif solver_spec.lin_solver == "dense_gauss":
+        implicit_coupling, make_linear_workspace = (
+            make_dense_solver(
+                UPS,
+                assemble_matrix,
+                gauss_solve
             )
         )
     else:

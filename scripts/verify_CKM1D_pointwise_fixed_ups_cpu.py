@@ -42,6 +42,7 @@ class Config:
     plot_results: bool = True
     save_results: bool = True
     cpu_opts: CPUOpts = field(default_factory=CPUOpts)
+    lin_solver: Literal["dense_lapack", "dense_gauss", "matrix_free"] = "dense_lapack"
 
     def __post_init__(self):
         if self.num_systems < 1:
@@ -193,7 +194,8 @@ if __name__ == "__main__":
         REF_FREQ=REF_FREQ,
         backend=BACKEND,
         variant=VARIANT,
-        cpu_opts=config.cpu_opts
+        cpu_opts=config.cpu_opts,
+        lin_solver=config.lin_solver
     )
 
     # --- Initialize host buffers ---

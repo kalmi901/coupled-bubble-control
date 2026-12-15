@@ -13,7 +13,7 @@ import numba as nb
 
 from pathlib import Path
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Literal
 
 from coupledbubble_control.models import CKM1D
 
@@ -48,6 +48,7 @@ class ProfilerConfig:
     warm_up_steps: int = 1
     measured_steps: int = 5
     debug: bool = False
+    lin_solver: Literal["dense_lapack", "dense_gauss", "matrix_free"] = "dense_lapack"
 
     # --- Batch size sweep ---
 
@@ -523,7 +524,8 @@ if __name__ == "__main__":
         REF_FREQ=REF_FREQ,
         backend=BackendName.NUMBA_CPU,
         variant=KernelVariant.BATCHED,
-        cpu_opts=config.cpu_opts
+        cpu_opts=config.cpu_opts,
+        lin_solver=config.lin_solver
     )
 
     hb = model.runtime.host_buffers

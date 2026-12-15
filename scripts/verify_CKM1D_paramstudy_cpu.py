@@ -8,7 +8,7 @@ import numpy as np
 
 from pathlib import Path
 from dataclasses import dataclass, field, asdict
-from typing import Optional
+from typing import Optional, Literal
 
 from coupledbubble_control.models import (
     CKM1D,
@@ -45,6 +45,7 @@ class Config:
     save_results: bool = True
     plot_resolution: int = 16
     cpu_opts: CPUOpts = field(default_factory=CPUOpts)
+    lin_solver: Literal["dense_lapack", "dense_gauss", "matrix_free"] = "dense_lapack"
 
     def __post_init__(self):
 
@@ -210,7 +211,8 @@ if __name__ == "__main__":
         REF_FREQ=REF_FREQ,
         backend=BACKEND,
         variant=VARIANT,
-        cpu_opts=config.cpu_opts
+        cpu_opts=config.cpu_opts,
+        lin_solver=config.lin_solver
     )
 
     # UPDATE HOST BUFFERS
