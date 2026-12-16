@@ -373,6 +373,7 @@ def run_benchmark(
         "scene_id": config.scene_id,
         "backend": BackendName.NUMBA_CPU.value,
         "variant": KernelVariant.BATCHED.value,
+        "lin_solver": config.lin_solver,
         "device": device,
         "numba_version": nb.__version__,
         "num_systems": NS,
