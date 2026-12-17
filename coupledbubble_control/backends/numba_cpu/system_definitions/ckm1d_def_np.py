@@ -10,6 +10,7 @@ from .ckm1d_coupling import (
 
 from ..linalg.lapack import solve_inplace as lapack_solve
 from ..linalg.gauss_elimination import solve_inplace as gauss_solve
+from ..linalg.richardson import make_richardson
 
 TWO_PI = 2.0 * np.pi
 
@@ -42,27 +43,50 @@ def make_model(model_spec, execution_spec, solver_spec,
         "error_model": "numpy",
     }
 
-    explicit_coupling, assemble_matrix = make_coupling(
+    (
+        explicit_coupling,
+        assemble_matrix,
+        mat_vec_product
+    ) = make_coupling(
         UPS,
         fastmath=cpu_opts.fastmath
     )
 
     if solver_spec.lin_solver == "dense_lapack":
-        implicit_coupling, make_linear_workspace = (
-            make_dense_solver(
-                UPS,
-                assemble_matrix,
-                lapack_solve
-            )
+        implicit_coupling, make_linear_workspace = make_dense_solver(
+            UPS,
+            assemble_matrix,
+            lapack_solve
         )
     elif solver_spec.lin_solver == "dense_gauss":
-        implicit_coupling, make_linear_workspace = (
-            make_dense_solver(
-                UPS,
-                assemble_matrix,
-                gauss_solve
-            )
+        implicit_coupling, make_linear_workspace = make_dense_solver(
+            UPS,
+            assemble_matrix,
+            gauss_solve
         )
+    elif solver_spec.lin_solver == "matrix_free":
+        richardson_solve, make_linear_workspace = make_richardson(
+            UPS,
+            mat_vec_product,
+            solver_spec
+        )
+
+        @nb.njit
+        def implicit_coupling(
+            active,
+            dx,
+            cpf,
+            cpt,
+            cm,
+            lin_ws
+        ):
+            richardson_solve(
+                active,
+                dx[2:4],
+                (cpf, cpt, cm),
+                lin_ws
+            )
+
     else:
         raise NotImplementedError(
             f"CPU linear solver not implemented: "

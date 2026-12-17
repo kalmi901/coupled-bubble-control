@@ -203,7 +203,91 @@ def make_coupling(UPS, fastmath=False):
                         -m1 * r_delta3 * h6
                     )
 
-    return explicit_coupling, assemble_matrix
+
+    # ----------------------------------------------------
+    # ---------------- MATRIX-FREE OPERATOR --------------
+    # ----------------------------------------------------
+    @nb.njit(**COUPLING_KWARGS)
+    def mat_vec_product(
+            pending,
+            v,
+            av,
+            operator_args
+        ):
+        """
+        Matrix-free evaluation of:
+
+            av = A @ v
+
+        A = I + C
+
+        v, av : (2, UPS, B)
+
+        Only environments marked as pending
+        are evaluated.
+        """
+
+        cpf, cpt, cm = operator_args
+
+        B = pending.size
+
+        for i in range(UPS):
+            for e in range(B):
+
+                if not pending[e]:
+                    continue
+
+                xi = cpt[7, i, e]
+
+                av_rad = 0.0
+                av_trn = 0.0
+
+                for j in range(UPS):
+
+                    # No self-coupling
+                    if i == j:
+                        continue
+
+                    xj = cpt[7, j, e]
+
+                    r_delta, sr_delta2, r_delta3 = distance_terms(xi, xj)
+
+                    # Coupling terms
+                    h5 = cpt[5, j, e]
+                    h6 = cpt[6, j, e]
+
+                    # Iterated accelerations
+                    vr = v[0, j, e]
+                    vt = v[1, j, e]
+
+                    # Constant coupling coefficients
+                    m0 = cm[0, i, j, e]
+                    m1 = cm[1, i, j, e]
+
+                    # Radial contribution
+                    av_rad += m0 * (
+                        r_delta * h5 * vr
+                        + 0.5 * sr_delta2 * h6 * vt
+                    )
+
+                    # Translational contribution
+                    av_trn += -m1 * (
+                        sr_delta2 * h5 * vr
+                        + r_delta3 * h6 * vt
+                    )
+
+                # Identity + implicit coupling
+                av[0, i, e] = (
+                    av_rad * cpf[0, i, e]
+                    + v[0, i, e]
+                )
+
+                av[1, i, e] = (
+                    av_trn
+                    + v[1, i, e]
+                )
+
+    return explicit_coupling, assemble_matrix, mat_vec_product
 
 
 # --------------------------------------------------------
