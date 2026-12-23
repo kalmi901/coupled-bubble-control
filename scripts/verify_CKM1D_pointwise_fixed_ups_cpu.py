@@ -23,7 +23,7 @@ from coupledbubble_control.backends import (
     CPUOpts
 )
 
-from coupledbubble_control.backends.common.solver_status import SUCCESS
+from coupledbubble_control.backends.common.solver_status import SUCCESS, EVENT_TERMINAL
 
 from verify_CKM1D_pointwise_fixed_ups import SCENE_DICT
 
@@ -276,6 +276,57 @@ if __name__ == "__main__":
 
     else:
         print("[WARN] Some systems have no dense output.")
+
+    db_dev = model.runtime.device_buffers
+    flags = db_dev.status.status_flags      # pyright: ignore[reportOptionalMemberAccess]
+    events = db_dev.status.actual_event     # pyright: ignore[reportOptionalMemberAccess]
+    times = db_dev.state.actual_time    # pyright: ignore[reportOptionalMemberAccess]
+    event_mask = flags == EVENT_TERMINAL
+
+    print("\n--- Event verification ---")
+
+    print( "Event terminated systems:", np.sum(event_mask))
+
+    if np.any(event_mask):
+        print("Maximum absolute event value:", np.max(np.abs(events[event_mask])))
+        print("Minimum termination time:", np.min(times[event_mask]))
+        print("Maximum termination time:", np.max(times[event_mask]))
+
+        assert np.all(
+            np.abs(events[event_mask])
+            < model._solver_spec.etol
+        )
+
+    else:
+        print("No terminal events detected.")
+
+    if UPS > 1:
+        x_final = db_dev.state.actual_state[:, :, :UPS]     # pyright: ignore[reportOptionalMemberAccess]
+        up = db_dev.params.unit_params[:, :, :UPS]          # pyright: ignore[reportOptionalMemberAccess]
+
+        r = x_final[0] * up[12]
+        p = x_final[1]
+
+        gaps = (
+            np.abs(p[:, 1:] - p[:, :-1])
+            - 1.1 * (r[:, 1:] + r[:, :-1])
+        )
+
+        g_check = np.min(gaps, axis=1)
+
+        valid = (
+            (flags == SUCCESS)
+            | (flags == EVENT_TERMINAL)
+        )
+
+        np.testing.assert_allclose(
+            events[valid],
+            g_check[valid],
+            rtol=1e-12,
+            atol=1e-14
+        )
+
+        print("[CHECK] Event buffer is consistent.")
 
     # PLOT AND SAVE RESULTS
     if config.plot_results:

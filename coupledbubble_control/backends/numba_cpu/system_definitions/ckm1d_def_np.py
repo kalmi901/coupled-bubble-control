@@ -344,4 +344,48 @@ def make_model(model_spec, execution_spec, solver_spec,
             lin_ws
         )
 
-    return ode_fun, make_workspace
+    @nb.njit
+    def event_fun(
+            active,
+            t, x, g,
+            up, sp, cp
+        ):
+        """
+        active : (B,)
+        t      : (B,)
+        x      : (SD, UPS, B)
+        g      : (B,)
+
+        up     : (NUP, UPS, B)
+        sp     : (NSP, B)
+        cp     : (NCP, B)
+        """
+
+        B = x.shape[2]
+
+        for e in range(B):
+
+            if not active[e]:
+                continue
+
+            min_gap = 1.0e30
+
+            for i in range(UPS - 1):
+
+                ri = x[0, i, e] * up[12, i, e]
+                rj = x[0, i+1, e] * up[12, i+1, e]
+
+                xi = x[1, i, e]
+                xj = x[1, i+1, e]
+
+                gap = abs(xi - xj) - (ri + rj) * 1.1
+
+                if not np.isfinite(gap):
+                    min_gap = np.nan
+                    break
+
+                min_gap = min(min_gap, gap)
+
+            g[e] = min_gap
+
+    return ode_fun, event_fun, make_workspace

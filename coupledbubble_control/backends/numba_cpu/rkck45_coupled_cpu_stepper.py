@@ -12,6 +12,7 @@ from ..common.rkck45_coefficients import (
 from ..common.solver_status import (
     ACTIVE,
     SUCCESS,
+    EVENT_TERMINAL,
     MAX_STEPS_REACHED,
     STEP_SIZE_LIMIT,
     SINGULARITY_OR_NAN
@@ -20,6 +21,7 @@ from ..common.solver_status import (
 
 def make_kernel(
         ode_fun,
+        event_fun,
         make_workspace,
         model_spec,
         execution_spec,
@@ -29,6 +31,7 @@ def make_kernel(
 
     # --- Model Configuration ---
     SD = model_spec.sd
+    NE = model_spec.ne
 
     # --- Execution Configuration ---
     UPS = execution_spec.ups
@@ -40,6 +43,7 @@ def make_kernel(
 
     ATOL = solver_spec.atol
     RTOL = solver_spec.rtol
+    ETOL = solver_spec.etol
 
     # --- Cash-Karp Coefficients ---
     a2, a3, a4, a5, a6 = A
@@ -77,6 +81,7 @@ def make_kernel(
             g_dense_time,
             g_dense_state,
             # Status
+            g_actual_event,
             g_status_flags,
             g_total_steps,
             g_rejected_steps
@@ -118,6 +123,7 @@ def make_kernel(
         t_end = g_time_end[lo:hi]
 
         # Direct views over global status buffers
+        actual_event = g_actual_event[lo:hi]
         status = g_status_flags[lo:hi]
         total_steps = g_total_steps[lo:hi]
         rejected_steps = g_rejected_steps[lo:hi]
@@ -172,6 +178,28 @@ def make_kernel(
                         t[e] + dense_spacing[e],
                         t_end[e]
                     )
+
+        # -- INITIAL EVENT EVALUATION --
+        if NE > 0:
+            actual_event[:] = np.nan
+            next_event = np.empty(B, dtype=np.float64)
+
+            event_fun(
+                status != SINGULARITY_OR_NAN,
+                t, x, actual_event,
+                up, sp, cp
+            )
+
+            for e in range(B):
+
+                if status[e] != ACTIVE:
+                    continue
+
+                if not np.isfinite(actual_event[e]):
+                    status[e] = SINGULARITY_OR_NAN
+
+                elif abs(actual_event[e]) < ETOL:
+                    status[e] = EVENT_TERMINAL
 
         # -- INITIALIZE WORK ARRAYS --
         k1 = np.empty_like(x)
@@ -306,6 +334,15 @@ def make_kernel(
             # - CANDIDATE STATE -
             x_new[:] = x + h * (c1 * k1 + c2 * k2 + c3 * k3 + c4 * k4 + c5 * k5 + c6 * k6)
 
+            # - CANDIDATE EVENT VALUE -
+            if NE > 0:
+                event_fun(
+                    active,
+                    t_eval + h,
+                    x_new, next_event,
+                    up, sp, cp
+                )
+
             # - ERROR ESTIMATION -
             error = np.abs(
                 h * (ce1 * k1 + ce2 * k2 + ce3 * k3
@@ -314,21 +351,17 @@ def make_kernel(
 
             # - SYSTEM LEVEL ERROR REDUCTION -
             for e in range(B):
-
                 if not active[e]:
                     continue
 
                 total_steps[e] += 1
-
                 sys_ratio = 1.0e30
                 finite = True
 
                 for j in range(SD):
                     for u in range(UPS):
-
                         old_value = x[j, u, e]
                         new_value = x_new[j, u, e]
-
                         err = error[j, u, e]
 
                         if (
@@ -347,11 +380,36 @@ def make_kernel(
                         )
 
                         ratio = tol / err
+                        sys_ratio = min(sys_ratio, ratio)
 
-                        sys_ratio = min(
-                            sys_ratio,
-                            ratio
-                        )
+                # - EVENT CORRECTION -
+                if NE > 0:
+                    finite = (
+                        finite
+                        and np.isfinite(next_event[e])
+                    )
+
+                    if finite:
+                        g_old = actual_event[e]
+                        g_new = next_event[e]
+                        has_crossing = g_old * g_new < 0.0
+
+                        if has_crossing:
+                            rejected_steps[e] += 1
+                            if h[e] <= MIN_STEP:
+                                status[e] = STEP_SIZE_LIMIT
+
+                            else:
+                                abs_old = abs(g_old)
+                                denom = abs_old + abs(g_new)
+
+                                event_ratio = (
+                                    abs_old / (denom + 1.0e-15)
+                                ) * 0.99
+
+                                dt[e] = h[e] * event_ratio
+
+                            continue
 
                 sys_ok = finite and sys_ratio >= 1.0
 
@@ -359,6 +417,9 @@ def make_kernel(
                 if sys_ok:
 
                     x[:, :, e] = x_new[:, :, e]
+
+                    if NE > 0:
+                        actual_event[e] = next_event[e]
 
                     # Update actual time
                     remaining = t_end[e] - t[e]
@@ -403,9 +464,13 @@ def make_kernel(
                                 t_end[e]
                             )
 
-                    # Successful termination
+                    # - TERMINATION -
                     if t[e] >= t_end[e]:
                         status[e] = SUCCESS
+
+                    elif NE > 0:
+                        if abs(actual_event[e]) < ETOL:
+                            status[e] = EVENT_TERMINAL
 
                 # -------------------------------------------
                 # --------------- REJECT STEP ---------------
@@ -485,6 +550,7 @@ def make_kernel(
             g_dense_time,
             g_dense_state,
             # Status
+            g_actual_event,
             g_status_flags,
             g_total_steps,
             g_rejected_steps
@@ -518,6 +584,7 @@ def make_kernel(
                 g_dense_time,
                 g_dense_state,
                 # Status
+                g_actual_event,
                 g_status_flags,
                 g_total_steps,
                 g_rejected_steps

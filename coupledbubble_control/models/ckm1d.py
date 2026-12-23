@@ -275,10 +275,10 @@ class CKM1D(Model):
                 raise NotImplementedError(
                     "CPU backend requires BATCHED variant"
                 )
-            ode_fun, make_workspace = make_model(self._model_spec, self._execution_spec, self._solver_spec,
+            ode_fun, event_fun, make_workspace = make_model(self._model_spec, self._execution_spec, self._solver_spec,
                                 self._cpu_opts)
 
-            kernel = make_kernel(ode_fun, make_workspace,
+            kernel = make_kernel(ode_fun, event_fun, make_workspace,
                 self._model_spec, self._execution_spec, self._solver_spec,
                 self._cpu_opts)
 

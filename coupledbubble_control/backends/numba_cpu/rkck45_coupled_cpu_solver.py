@@ -8,6 +8,7 @@ from ..cpu_opts import CPUOpts
 
 from ..common.solver_status import (
     SUCCESS,
+    EVENT_TERMINAL,
     MAX_STEPS_REACHED,
     STEP_SIZE_LIMIT,
     SINGULARITY_OR_NAN
@@ -90,6 +91,7 @@ def solver(
             d_buffers.dense.dense_time,
             d_buffers.dense.dense_state,
             # Status
+            d_buffers.status.actual_event,
             d_buffers.status.status_flags,
             d_buffers.status.total_steps,
             d_buffers.status.rejected_steps
@@ -112,6 +114,7 @@ def solver(
             print("Rejected steps:", np.sum(d_buffers.status.rejected_steps))
             print("Mean steps per system:", np.mean(d_buffers.status.total_steps))
             print("Maximum steps per system:", np.max(d_buffers.status.total_steps))
+            print("Event terminated systems:", np.sum(flags == EVENT_TERMINAL))
 
         # Match CUDA backend return format
         if benchmark:
