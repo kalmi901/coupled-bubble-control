@@ -7,6 +7,7 @@ from .ckm1d_coupling import (
     make_coupling,
     make_dense_solver
 )
+from .ckm1d_local_rhs import make_local_rhs
 
 from ..linalg.lapack import solve_inplace as lapack_solve
 from ..linalg.gauss_elimination import solve_inplace as gauss_solve
@@ -20,7 +21,11 @@ ODE_KWARGS = {
 
 
 def make_model(model_spec, execution_spec, solver_spec,
-               cpu_opts: CPUOpts):
+               cpu_opts: CPUOpts, fused: bool = False):
+
+    FUSED = fused
+    local_rhs = make_local_rhs(fastmath=cpu_opts.fastmath)
+
     # GLOBAL CONSTANTS
     K = model_spec.nk
     AC = model_spec.ac
@@ -286,19 +291,24 @@ def make_model(model_spec, execution_spec, solver_spec,
 
         cpf, cpt, lin_ws = physics_ws
 
-        x0 = np.where(active, x[0], 1.0)
-        x1 = np.where(active, x[1], 0.0)
-        x2 = np.where(active, x[2], 0.0)
-        x3 = np.where(active, x[3], 0.0)
+        # --- Local state preparation ---
 
-        rx0 = 1.0 / x0
-        p = rx0 ** sp[0]
+        x1 = np.where(active, x[1], 0.0)
+
+        if not FUSED:
+            x0 = np.where(active, x[0], 1.0)
+            x2 = np.where(active, x[2], 0.0)
+            x3 = np.where(active, x[3], 0.0)
+
+            rx0 = 1.0 / x0
+            p = rx0 ** sp[0]
 
         if PROFILE:
             stamp = mark(
                 timer_buf, ode_ticks, P_LOCAL, stamp
             )   # pyright: ignore[reportOptionalCall]
 
+        # --- Acoustic field ---
         pa, pat, pax, uax = acoustic_field_1d(
             t, x1, sp, cp
         )
@@ -308,64 +318,81 @@ def make_model(model_spec, execution_spec, solver_spec,
                 timer_buf, ode_ticks, P_FIELD, stamp
             )   # pyright: ignore[reportOptionalCall]
 
-        N = (up[0] + up[1]*x2) * p \
-            - up[2] * (1.0 + up[7]*x2) \
-            - up[3] * rx0 \
-            - up[4]*x2*rx0 \
-            - 1.5 * (1.0 - up[7]*x2*(1.0/3.0))*x2*x2 \
-            - (1.0 + up[7]*x2)*up[5]*pa \
-            - up[6]*pat*x0 \
-            + up[8]*x3*x3
+        # --- Local RHS and coupling preparation ---
+        if FUSED:
+            local_rhs(
+                active,
+                x, dx,
+                up, sp,
+                pa, pat, pax, uax,
+                cpf, cpt
+            )
 
-        D = x0 - up[7]*x0*x2 + up[4]*up[7]
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, ode_ticks, P_LOCAL, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
-        rD = 1.0 / np.where(active, D, 1.0)
+        else:
+            # --- Original uncoupled RHS ---
+            N = (up[0] + up[1]*x2) * p \
+                - up[2] * (1.0 + up[7]*x2) \
+                - up[3] * rx0 \
+                - up[4]*x2*rx0 \
+                - 1.5 * (1.0 - up[7]*x2*(1.0/3.0))*x2*x2 \
+                - (1.0 + up[7]*x2)*up[5]*pa \
+                - up[6]*pat*x0 \
+                + up[8]*x3*x3
 
-        Fb1 = -up[10]*x0*x0*x0*pax
+            D = x0 - up[7]*x0*x2 + up[4]*up[7]
 
-        Fd = -up[11]*x0*(x3*sp[3] - uax)
+            rD = 1.0 / np.where(active, D, 1.0)
 
-        dx[0] = np.where(active, x2, 0.0)
-        dx[1] = np.where(active, x3, 0.0)
-        dx[2] = np.where(active, N*rD, 0.0)
-        dx[3] = np.where(
-            active,
-            3.0*(Fb1+Fd)*up[9]*rx0*rx0*rx0
-            - 3.0*x2*rx0*x3,
-            0.0
-        )
+            Fb1 = -up[10]*x0*x0*x0*pax
 
-        if PROFILE:
-            stamp = mark(
-                timer_buf, ode_ticks, P_LOCAL, stamp
-            )   # pyright: ignore[reportOptionalCall]
+            Fd = -up[11]*x0*(x3*sp[3] - uax)
 
-        # - COUPLING FACTORS -
-        cpf[0] = rD
-        cpf[1] = x3 * rD
-        cpf[2] = x2 * rx0
-        cpf[3] = rx0 * rx0
+            dx[0] = np.where(active, x2, 0.0)
+            dx[1] = np.where(active, x3, 0.0)
+            dx[2] = np.where(active, N*rD, 0.0)
+            dx[3] = np.where(
+                active,
+                3.0*(Fb1+Fd)*up[9]*rx0*rx0*rx0
+                - 3.0*x2*rx0*x3,
+                0.0
+            )
 
-        # - COUPLING TERMS -
-        x02 = x0 * x0
-        x03 = x02 * x0
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, ode_ticks, P_LOCAL, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
-        x22 = x2 * x2
-        x32 = x3 * x3
+            # - COUPLING FACTORS -
+            cpf[0] = rD
+            cpf[1] = x3 * rD
+            cpf[2] = x2 * rx0   # pyright: ignore[reportOperatorIssue]
+            cpf[3] = rx0 * rx0  # pyright: ignore[reportOperatorIssue]
 
-        cpt[0] = x0 * x22
-        cpt[1] = x02 * x2
-        cpt[2] = x02 * x2 * x3
-        cpt[3] = x03 * x3
-        cpt[4] = x03 * x32
-        cpt[5] = x02
-        cpt[6] = x03
-        cpt[7] = x1
+            # - COUPLING TERMS -
+            x02 = x0 * x0       # pyright: ignore[reportOperatorIssue]
+            x03 = x02 * x0
 
-        if PROFILE:
-            stamp = mark(
-                timer_buf, ode_ticks, P_COEFF, stamp
-            )   # pyright: ignore[reportOptionalCall]
+            x22 = x2 * x2       # pyright: ignore[reportOperatorIssue]
+            x32 = x3 * x3       # pyright: ignore[reportOperatorIssue]
+
+            cpt[0] = x0 * x22
+            cpt[1] = x02 * x2
+            cpt[2] = x02 * x2 * x3
+            cpt[3] = x03 * x3
+            cpt[4] = x03 * x32
+            cpt[5] = x02
+            cpt[6] = x03
+            cpt[7] = x1
+
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, ode_ticks, P_COEFF, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
         # - EXPLICIT COUPLING -
         explicit_coupling(

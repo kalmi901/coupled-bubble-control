@@ -8,9 +8,13 @@ class BackendName(str, Enum):
     NUMBA_CPU   = "numba_cpu"
 
 class KernelVariant(str, Enum):
+    # GPU
     WARP       = "warp"
     SHARED     = "shared"
-    BATCHED    = "batched"  # CPU-only
+
+    # CPU
+    BATCHED    = "batched"
+    BATCHED_FUSED = "batched_fused"
 
 
 def get_current_device_name() -> str:

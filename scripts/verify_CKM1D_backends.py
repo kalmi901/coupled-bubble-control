@@ -80,6 +80,16 @@ METHODS = {
         BackendName.NUMBA_CPU,
         KernelVariant.BATCHED,
         "dense_lapack"
+    ),
+    "cpu_fused_gauss": (
+        BackendName.NUMBA_CPU,
+        KernelVariant.BATCHED_FUSED,
+        "dense_gauss"
+    ),
+    "cpu_fused_matrix_free": (
+        BackendName.NUMBA_CPU,
+        KernelVariant.BATCHED_FUSED,
+        "matrix_free"
     )
 }
 

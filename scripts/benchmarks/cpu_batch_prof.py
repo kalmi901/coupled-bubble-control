@@ -49,6 +49,7 @@ class ProfilerConfig:
     measured_steps: int = 5
     debug: bool = False
     lin_solver: Literal["dense_lapack", "dense_gauss", "matrix_free"] = "dense_lapack"
+    variant: Literal["batched", "batched_fused"] = "batched"
 
     # --- Batch size sweep ---
 
@@ -372,7 +373,7 @@ def run_benchmark(
     row = {
         "scene_id": config.scene_id,
         "backend": BackendName.NUMBA_CPU.value,
-        "variant": KernelVariant.BATCHED.value,
+        "variant": config.variant,
         "lin_solver": config.lin_solver,
         "device": device,
         "numba_version": nb.__version__,
@@ -524,7 +525,7 @@ if __name__ == "__main__":
         PS=PS,
         REF_FREQ=REF_FREQ,
         backend=BackendName.NUMBA_CPU,
-        variant=KernelVariant.BATCHED,
+        variant=KernelVariant(config.variant),
         cpu_opts=config.cpu_opts,
         lin_solver=config.lin_solver
     )

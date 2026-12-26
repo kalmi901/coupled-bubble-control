@@ -28,7 +28,7 @@ from ..backends import BackendName, KernelVariant, CUDAOpts, CPUOpts
 
 class CKM1D(Model):
     _available_backends = (BackendName.NUMBA, BackendName.CUPY, BackendName.NUMBA_CPU)
-    _kernel_variants = (KernelVariant.SHARED, KernelVariant.BATCHED)
+    _kernel_variants = (KernelVariant.SHARED, KernelVariant.WARP, KernelVariant.BATCHED, KernelVariant.BATCHED_FUSED)
     def __init__(
             self,
             num_systems: int,
@@ -271,12 +271,12 @@ class CKM1D(Model):
             from ..backends.numba_cpu.rkck45_coupled_cpu_stepper import make_kernel
             from ..backends.numba_cpu.rkck45_coupled_cpu_solver import solver
 
-            if v != KernelVariant.BATCHED:
+            if v not in (KernelVariant.BATCHED, KernelVariant.BATCHED_FUSED):
                 raise NotImplementedError(
                     "CPU backend requires BATCHED variant"
                 )
             ode_fun, event_fun, make_workspace = make_model(self._model_spec, self._execution_spec, self._solver_spec,
-                                self._cpu_opts)
+                                self._cpu_opts, fused=(v==KernelVariant.BATCHED_FUSED))
 
             kernel = make_kernel(ode_fun, event_fun, make_workspace,
                 self._model_spec, self._execution_spec, self._solver_spec,
