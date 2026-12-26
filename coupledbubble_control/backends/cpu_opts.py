@@ -7,3 +7,4 @@ class CPUOpts:
     num_threads: Optional[int] = None
     fastmath: bool = False
     parallel: bool = True
+    profile: bool = False

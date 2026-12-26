@@ -57,6 +57,25 @@ def make_kernel(
     c1, c2, c3, c4, c5, c6 = C
     ce1, ce2, ce3, ce4, ce5, ce6 = CE
 
+    # --- Profiling configuration ---
+    PROFILE = cpu_opts.profile
+
+    P_PREP = 0
+    P_RK = 1
+    P_ODE = 2
+    P_EVENT = 3
+    P_ADAPT = 4
+    P_TOTAL = 5
+
+    N_PROFILE_COUNTERS = 6
+
+    if PROFILE:
+        from .cpu_timer import ticks, mark, QPC_FREQ
+    else:
+        ticks = None
+        mark = None
+        QPC_FREQ = 1
+
     # --------------------------------------------------------
     # ---------------- BATCH INTEGRATOR ----------------------
     # --------------------------------------------------------
@@ -88,6 +107,13 @@ def make_kernel(
         ):
 
         B = hi - lo
+
+        if PROFILE:
+            timer_buf = np.empty(1, dtype=np.int64)
+            profile_ticks = np.zeros(N_PROFILE_COUNTERS, dtype=np.int64)
+            batch_start = ticks(timer_buf)  # pyright: ignore[reportOptionalCall]
+        else:
+            profile_ticks = None
 
         # ----------------------------------------------------
         # ---------------- LOAD BATCH DATA -------------------
@@ -222,6 +248,9 @@ def make_kernel(
         # ----------------------------------------------------
         for step in range(max_steps):
 
+            if PROFILE:
+                stamp = ticks(timer_buf)    # pyright: ignore[reportOptionalCall]
+
             active = status == ACTIVE
 
             if not np.any(active):
@@ -256,6 +285,11 @@ def make_kernel(
             # Safe evaluation time for inactive systems
             t_eval = np.where(active, t, 0.0)
 
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_PREP, stamp
+                )   # pyright: ignore[reportOptionalCall]
+
             # -----------------------------------------------
             # ---------------- RKCK STAGES ------------------
             # -----------------------------------------------
@@ -269,8 +303,18 @@ def make_kernel(
                 workspace
             )
 
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_ODE, stamp
+                )   # pyright: ignore[reportOptionalCall]
+
             # ------ k2 ------
             x_temp[:] = x + h * (b21 * k1)
+
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_RK, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
             ode_fun(
                 active,
@@ -281,8 +325,18 @@ def make_kernel(
                 workspace
             )
 
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_ODE, stamp
+                )   # pyright: ignore[reportOptionalCall]
+
             # ------ k3 ------
             x_temp[:] = x + h * (b31 * k1 + b32 * k2)
+
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_RK, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
             ode_fun(
                 active,
@@ -293,8 +347,18 @@ def make_kernel(
                 workspace
             )
 
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_ODE, stamp
+                )   # pyright: ignore[reportOptionalCall]
+
             # ------ k4 ------
             x_temp[:] = x + h * (b41 * k1 + b42 * k2 + b43 * k3)
+
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_RK, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
             ode_fun(
                 active,
@@ -305,8 +369,18 @@ def make_kernel(
                 workspace
             )
 
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_ODE, stamp
+                )   # pyright: ignore[reportOptionalCall]
+
             # ------ k5 ------
             x_temp[:] = x + h * (b51 * k1 + b52 * k2 + b53 * k3 + b54 * k4)
+
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_RK, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
             ode_fun(
                 active,
@@ -317,10 +391,19 @@ def make_kernel(
                 workspace
             )
 
-            # ------ k6 ------
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_ODE, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
+            # ------ k6 ------
             x_temp[:] = x + h * (b61 * k1 + b62 * k2 + b63 * k3
                         + b64 * k4 + b65 * k5)
+
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_RK, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
             ode_fun(
                 active,
@@ -331,8 +414,18 @@ def make_kernel(
                 workspace
             )
 
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_ODE, stamp
+                )   # pyright: ignore[reportOptionalCall]
+
             # - CANDIDATE STATE -
             x_new[:] = x + h * (c1 * k1 + c2 * k2 + c3 * k3 + c4 * k4 + c5 * k5 + c6 * k6)
+
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_RK, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
             # - CANDIDATE EVENT VALUE -
             if NE > 0:
@@ -343,11 +436,21 @@ def make_kernel(
                     up, sp, cp
                 )
 
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_EVENT, stamp
+                )   # pyright: ignore[reportOptionalCall]
+
             # - ERROR ESTIMATION -
             error = np.abs(
                 h * (ce1 * k1 + ce2 * k2 + ce3 * k3
                 + ce4 * k4 + ce5 * k5 + ce6 * k6)
             ) + 1.0e-18
+
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_RK, stamp
+                )   # pyright: ignore[reportOptionalCall]
 
             # - SYSTEM LEVEL ERROR REDUCTION -
             for e in range(B):
@@ -505,6 +608,11 @@ def make_kernel(
 
                     dt[e] = h[e] * fac_bad
 
+            if PROFILE:
+                stamp = mark(
+                    timer_buf, profile_ticks, P_ADAPT, stamp
+                )   # pyright: ignore[reportOptionalCall]
+
         # ----------------------------------------------------
         # ---------------- FINAL STATUS ----------------------
         # ----------------------------------------------------
@@ -525,6 +633,13 @@ def make_kernel(
         g_actual_state[:, lo:hi, :UPS] = (
             x.transpose(0, 2, 1)
         )
+
+        if PROFILE:
+            profile_ticks[P_TOTAL] = (          # pyright: ignore[reportOptionalSubscript]
+                ticks(timer_buf) - batch_start  # pyright: ignore[reportOptionalCall]
+            )
+
+        return profile_ticks
 
     # --------------------------------------------------------
     # ---------------- PARALLEL DISPATCHER -------------------
@@ -560,12 +675,18 @@ def make_kernel(
 
         num_batches = (NS + batch_size - 1) // batch_size
 
+        if PROFILE:
+            all_ticks = np.empty(
+                (num_batches, N_PROFILE_COUNTERS),
+                dtype=np.int64
+            )
+
         for batch_id in nb.prange(num_batches):
 
             lo = batch_id * batch_size
             hi = min(lo + batch_size, NS)
 
-            integrate_batch(
+            batch_ticks = integrate_batch(
                 lo, hi,
                 max_steps,
                 # State
@@ -589,5 +710,64 @@ def make_kernel(
                 g_total_steps,
                 g_rejected_steps
             )
+
+            if PROFILE:
+                for p in range(N_PROFILE_COUNTERS):
+                    all_ticks[batch_id, p] = batch_ticks[p]
+
+        if PROFILE:
+
+            sums = np.zeros(
+                N_PROFILE_COUNTERS,
+                dtype=np.int64
+            )
+
+            for b in range(num_batches):
+                for p in range(N_PROFILE_COUNTERS):
+                    sums[p] += all_ticks[b, p]
+
+            total = sums[P_TOTAL]
+
+            if total > 0:
+
+                names = (
+                    "PREP ",
+                    "RK   ",
+                    "ODE  ",
+                    "EVENT",
+                    "ADAPT"
+                )
+
+                print("")
+                print("---- CPU PHASE PROFILE ----")
+                print("Phase | Time [ms] | Share [%]")
+
+                accounted = 0
+
+                for p in range(P_TOTAL):
+                    elapsed = sums[p]
+                    accounted += elapsed
+
+                    print(
+                        names[p],
+                        elapsed * 1.0e3 / QPC_FREQ,
+                        100.0 * elapsed / total
+                    )
+
+                other = total - accounted
+
+                print(
+                    "OTHER",
+                    other * 1.0e3 / QPC_FREQ,
+                    100.0 * other / total
+                )
+
+                print(
+                    "TOTAL",
+                    total * 1.0e3 / QPC_FREQ,
+                    100.0
+                )
+
+                print("---------------------------")
 
     return rkck45_coupled_solver
