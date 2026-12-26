@@ -8,6 +8,7 @@ from .ckm1d_coupling import (
     make_dense_solver
 )
 from .ckm1d_local_rhs import make_local_rhs
+from .ckm1d_acoustic_field import make_acoustic_field
 
 from ..linalg.lapack import solve_inplace as lapack_solve
 from ..linalg.gauss_elimination import solve_inplace as gauss_solve
@@ -29,6 +30,16 @@ def make_model(model_spec, execution_spec, solver_spec,
     # GLOBAL CONSTANTS
     K = model_spec.nk
     AC = model_spec.ac
+
+    if FUSED:
+        acoustic_field_fused = make_acoustic_field(
+        K,
+        AC,
+        fastmath=cpu_opts.fastmath
+    )
+    else:
+        acoustic_field_fused = None
+
     TILE = execution_spec.tile
     UPS = execution_spec.ups
 
@@ -125,7 +136,18 @@ def make_model(model_spec, execution_spec, solver_spec,
             dtype=np.float64
         )
         lin_ws = make_linear_workspace(B)
-        return cpf, cpt, lin_ws
+
+        if FUSED:
+            field_ws = (
+                np.empty((UPS, B), dtype=np.float64),
+                np.empty((UPS, B), dtype=np.float64),
+                np.empty((UPS, B), dtype=np.float64),
+                np.empty((UPS, B), dtype=np.float64)
+            )
+            return cpf, cpt, lin_ws, field_ws
+
+        else:
+            return cpf, cpt, lin_ws
 
 
     if AC == "SW_N":
@@ -286,17 +308,20 @@ def make_model(model_spec, execution_spec, solver_spec,
         if PROFILE:
             physics_ws, timer_buf, ode_ticks = workspace
             stamp = ticks(timer_buf)    # pyright: ignore[reportOptionalCall]
+
         else:
             physics_ws = workspace
 
-        cpf, cpt, lin_ws = physics_ws
+        if FUSED:
+            cpf, cpt, lin_ws, field_ws = physics_ws
+
+        else:
+            cpf, cpt, lin_ws = physics_ws
 
         # --- Local state preparation ---
-
-        x1 = np.where(active, x[1], 0.0)
-
         if not FUSED:
             x0 = np.where(active, x[0], 1.0)
+            x1 = np.where(active, x[1], 0.0)
             x2 = np.where(active, x[2], 0.0)
             x3 = np.where(active, x[3], 0.0)
 
@@ -308,10 +333,20 @@ def make_model(model_spec, execution_spec, solver_spec,
                 timer_buf, ode_ticks, P_LOCAL, stamp
             )   # pyright: ignore[reportOptionalCall]
 
-        # --- Acoustic field ---
-        pa, pat, pax, uax = acoustic_field_1d(
-            t, x1, sp, cp
-        )
+        # --- Acoustic field evaluation ---
+        if FUSED:
+            pa, pat, pax, uax = field_ws
+
+            acoustic_field_fused(
+                active,
+                t, x[1],
+                sp, cp,
+                pa, pat, pax, uax)  # pyright: ignore[reportOptionalCall]
+
+        else:
+            pa, pat, pax, uax = acoustic_field_1d(
+                t, x1, sp, cp
+            )
 
         if PROFILE:
             stamp = mark(
