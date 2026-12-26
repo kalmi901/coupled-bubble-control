@@ -67,7 +67,9 @@ def make_kernel(
     P_ADAPT = 4
     P_TOTAL = 5
 
-    N_PROFILE_COUNTERS = 6
+    P_ODE_DETAIL_BEGIN = 6
+    N_ODE_PROFILE_COUNTERS = 5
+    N_PROFILE_COUNTERS = P_ODE_DETAIL_BEGIN + N_ODE_PROFILE_COUNTERS
 
     if PROFILE:
         from .cpu_timer import ticks, mark, QPC_FREQ
@@ -241,7 +243,16 @@ def make_kernel(
         h = np.zeros(B, dtype=np.float64)
 
         # Model-specific workspace
-        workspace = make_workspace(B)
+        physics_ws = make_workspace(B)
+
+        if PROFILE:
+            workspace = (
+                physics_ws,
+                timer_buf,
+                profile_ticks[P_ODE_DETAIL_BEGIN:]  # pyright: ignore[reportOptionalSubscript]
+            )
+        else:
+            workspace = physics_ws
 
         # ----------------------------------------------------
         # ---------------- MAIN SOLVER LOOP ------------------
@@ -766,6 +777,46 @@ def make_kernel(
                     "TOTAL",
                     total * 1.0e3 / QPC_FREQ,
                     100.0
+                )
+
+                print("---------------------------")
+
+            ode_total = sums[P_ODE]
+
+            if ode_total > 0:
+
+                ode_names = (
+                    "LOCAL",
+                    "FIELD",
+                    "COEFF",
+                    "EXPL ",
+                    "IMPL "
+                )
+
+                print("")
+                print("---- ODE PHASE PROFILE ----")
+                print("Phase | Time [ms] | ODE [%] | Total [%]")
+
+                ode_accounted = 0
+
+                for p in range(N_ODE_PROFILE_COUNTERS):
+                    elapsed = sums[P_ODE_DETAIL_BEGIN + p]
+                    ode_accounted += elapsed
+
+                    print(
+                        ode_names[p],
+                        elapsed * 1.0e3 / QPC_FREQ,
+                        100.0 * elapsed / ode_total,
+                        100.0 * elapsed / total
+                    )
+
+                ode_other = ode_total - ode_accounted
+
+                print(
+                    "OTHER",
+                    ode_other * 1.0e3 / QPC_FREQ,
+                    100.0 * ode_other / ode_total,
+                    100.0 * ode_other / total
                 )
 
                 print("---------------------------")

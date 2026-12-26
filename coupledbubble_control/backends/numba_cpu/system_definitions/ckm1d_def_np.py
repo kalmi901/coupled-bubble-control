@@ -38,6 +38,22 @@ def make_model(model_spec, execution_spec, solver_spec,
     LIN_ATOL2 = np.float64(LIN_ATOL * LIN_ATOL)
     LIN_RTOL2 = np.float64(LIN_RTOL * LIN_RTOL)
 
+    # --- ODE profiling configuration ---
+    PROFILE = cpu_opts.profile
+
+    P_LOCAL = 0
+    P_FIELD = 1
+    P_COEFF = 2
+    P_EXPL = 3
+    P_IMPL = 4
+
+    if PROFILE:
+        from ..cpu_timer import ticks, mark
+    else:
+        ticks = None
+        mark = None
+
+
     ODE_KWARGS = {
         "fastmath": cpu_opts.fastmath,
         "error_model": "numpy",
@@ -256,13 +272,19 @@ def make_model(model_spec, execution_spec, solver_spec,
 
             active  : (B,)
 
-            workspace:
+            physics_ws:
                 cpf
                 cpt
                 lin_ws
         """
 
-        cpf, cpt, lin_ws = workspace
+        if PROFILE:
+            physics_ws, timer_buf, ode_ticks = workspace
+            stamp = ticks(timer_buf)    # pyright: ignore[reportOptionalCall]
+        else:
+            physics_ws = workspace
+
+        cpf, cpt, lin_ws = physics_ws
 
         x0 = np.where(active, x[0], 1.0)
         x1 = np.where(active, x[1], 0.0)
@@ -272,9 +294,19 @@ def make_model(model_spec, execution_spec, solver_spec,
         rx0 = 1.0 / x0
         p = rx0 ** sp[0]
 
+        if PROFILE:
+            stamp = mark(
+                timer_buf, ode_ticks, P_LOCAL, stamp
+            )   # pyright: ignore[reportOptionalCall]
+
         pa, pat, pax, uax = acoustic_field_1d(
             t, x1, sp, cp
         )
+
+        if PROFILE:
+            stamp = mark(
+                timer_buf, ode_ticks, P_FIELD, stamp
+            )   # pyright: ignore[reportOptionalCall]
 
         N = (up[0] + up[1]*x2) * p \
             - up[2] * (1.0 + up[7]*x2) \
@@ -303,6 +335,11 @@ def make_model(model_spec, execution_spec, solver_spec,
             0.0
         )
 
+        if PROFILE:
+            stamp = mark(
+                timer_buf, ode_ticks, P_LOCAL, stamp
+            )   # pyright: ignore[reportOptionalCall]
+
         # - COUPLING FACTORS -
         cpf[0] = rD
         cpf[1] = x3 * rD
@@ -325,6 +362,11 @@ def make_model(model_spec, execution_spec, solver_spec,
         cpt[6] = x03
         cpt[7] = x1
 
+        if PROFILE:
+            stamp = mark(
+                timer_buf, ode_ticks, P_COEFF, stamp
+            )   # pyright: ignore[reportOptionalCall]
+
         # - EXPLICIT COUPLING -
         explicit_coupling(
             active,
@@ -333,6 +375,11 @@ def make_model(model_spec, execution_spec, solver_spec,
             cpt,
             cm
         )
+
+        if PROFILE:
+            stamp = mark(
+                timer_buf, ode_ticks, P_EXPL, stamp
+            )   # pyright: ignore[reportOptionalCall]
 
         # - IMPLICIT COUPLING -
         implicit_coupling(
@@ -343,6 +390,11 @@ def make_model(model_spec, execution_spec, solver_spec,
             cm,
             lin_ws
         )
+
+        if PROFILE:
+            stamp = mark(
+                timer_buf, ode_ticks, P_IMPL, stamp
+            )   # pyright: ignore[reportOptionalCall]
 
     @nb.njit
     def event_fun(
