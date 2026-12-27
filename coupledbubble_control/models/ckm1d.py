@@ -280,7 +280,7 @@ class CKM1D(Model):
 
             kernel = make_kernel(ode_fun, event_fun, make_workspace,
                 self._model_spec, self._execution_spec, self._solver_spec,
-                self._cpu_opts)
+                self._cpu_opts, fused=(v==KernelVariant.BATCHED_FUSED))
 
             return partial(solver, kernel=kernel, cpu_opts=self._cpu_opts)
             

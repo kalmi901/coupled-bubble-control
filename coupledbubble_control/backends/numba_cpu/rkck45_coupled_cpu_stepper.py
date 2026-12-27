@@ -3,6 +3,8 @@ from __future__ import annotations
 import numpy as np
 import numba as nb
 
+from .rkck45_stages import make_stage_op, make_finalize
+
 from ..cpu_opts import CPUOpts
 
 from ..common.rkck45_coefficients import (
@@ -26,7 +28,8 @@ def make_kernel(
         model_spec,
         execution_spec,
         solver_spec,
-        cpu_opts: CPUOpts
+        cpu_opts: CPUOpts,
+        fused: bool = False
     ):
 
     # --- Model Configuration ---
@@ -56,6 +59,15 @@ def make_kernel(
 
     c1, c2, c3, c4, c5, c6 = C
     ce1, ce2, ce3, ce4, ce5, ce6 = CE
+
+    FUSED = fused
+    stage2 = make_stage_op(SD, UPS, (b21,))
+    stage3 = make_stage_op(SD, UPS, B31)
+    stage4 = make_stage_op(SD, UPS, B41)
+    stage5 = make_stage_op(SD, UPS, B51)
+    stage6 = make_stage_op(SD, UPS, B61)
+
+    finalize = make_finalize(SD, UPS, C, CE)
 
     # --- Profiling configuration ---
     PROFILE = cpu_opts.profile
@@ -240,6 +252,9 @@ def make_kernel(
         x_temp = np.empty_like(x)
         x_new = np.empty_like(x)
 
+        if FUSED:
+            error = np.empty_like(x)
+
         h = np.zeros(B, dtype=np.float64)
 
         # Model-specific workspace
@@ -320,7 +335,13 @@ def make_kernel(
                 )   # pyright: ignore[reportOptionalCall]
 
             # ------ k2 ------
-            x_temp[:] = x + h * (b21 * k1)
+            if FUSED:
+                stage2(
+                    x_temp, x, h,
+                    k1, k2, k3, k4, k5
+                )
+            else:
+                x_temp[:] = x + h * (b21 * k1)
 
             if PROFILE:
                 stamp = mark(
@@ -342,7 +363,13 @@ def make_kernel(
                 )   # pyright: ignore[reportOptionalCall]
 
             # ------ k3 ------
-            x_temp[:] = x + h * (b31 * k1 + b32 * k2)
+            if FUSED:
+                stage3(
+                    x_temp, x, h,
+                    k1, k2, k3, k4, k5
+                )
+            else:
+                x_temp[:] = x + h * (b31 * k1 + b32 * k2)
 
             if PROFILE:
                 stamp = mark(
@@ -364,7 +391,13 @@ def make_kernel(
                 )   # pyright: ignore[reportOptionalCall]
 
             # ------ k4 ------
-            x_temp[:] = x + h * (b41 * k1 + b42 * k2 + b43 * k3)
+            if FUSED:
+                stage4(
+                    x_temp, x, h,
+                    k1, k2, k3, k4, k5
+                )
+            else:
+                x_temp[:] = x + h * (b41 * k1 + b42 * k2 + b43 * k3)
 
             if PROFILE:
                 stamp = mark(
@@ -386,7 +419,13 @@ def make_kernel(
                 )   # pyright: ignore[reportOptionalCall]
 
             # ------ k5 ------
-            x_temp[:] = x + h * (b51 * k1 + b52 * k2 + b53 * k3 + b54 * k4)
+            if FUSED:
+                stage5(
+                    x_temp, x, h,
+                    k1, k2, k3, k4, k5
+                )
+            else:
+                x_temp[:] = x + h * (b51 * k1 + b52 * k2 + b53 * k3 + b54 * k4)
 
             if PROFILE:
                 stamp = mark(
@@ -408,8 +447,14 @@ def make_kernel(
                 )   # pyright: ignore[reportOptionalCall]
 
             # ------ k6 ------
-            x_temp[:] = x + h * (b61 * k1 + b62 * k2 + b63 * k3
-                        + b64 * k4 + b65 * k5)
+            if FUSED:
+                stage6(
+                    x_temp, x, h,
+                    k1, k2, k3, k4, k5
+                )
+            else:
+                x_temp[:] = x + h * (b61 * k1 + b62 * k2 + b63 * k3
+                            + b64 * k4 + b65 * k5)
 
             if PROFILE:
                 stamp = mark(
@@ -431,7 +476,14 @@ def make_kernel(
                 )   # pyright: ignore[reportOptionalCall]
 
             # - CANDIDATE STATE -
-            x_new[:] = x + h * (c1 * k1 + c2 * k2 + c3 * k3 + c4 * k4 + c5 * k5 + c6 * k6)
+            if FUSED:
+                finalize(
+                    x_new, error,
+                    x, h,
+                    k1, k2, k3, k4, k5, k6
+                )
+            else:
+                x_new[:] = x + h * (c1 * k1 + c2 * k2 + c3 * k3 + c4 * k4 + c5 * k5 + c6 * k6)
 
             if PROFILE:
                 stamp = mark(
@@ -453,15 +505,16 @@ def make_kernel(
                 )   # pyright: ignore[reportOptionalCall]
 
             # - ERROR ESTIMATION -
-            error = np.abs(
-                h * (ce1 * k1 + ce2 * k2 + ce3 * k3
-                + ce4 * k4 + ce5 * k5 + ce6 * k6)
-            ) + 1.0e-18
+            if not FUSED:
+                error = np.abs(
+                    h * (ce1 * k1 + ce2 * k2 + ce3 * k3
+                    + ce4 * k4 + ce5 * k5 + ce6 * k6)
+                ) + 1.0e-18
 
-            if PROFILE:
-                stamp = mark(
-                    timer_buf, profile_ticks, P_RK, stamp
-                )   # pyright: ignore[reportOptionalCall]
+                if PROFILE:
+                    stamp = mark(
+                        timer_buf, profile_ticks, P_RK, stamp
+                    )   # pyright: ignore[reportOptionalCall]
 
             # - SYSTEM LEVEL ERROR REDUCTION -
             for e in range(B):
