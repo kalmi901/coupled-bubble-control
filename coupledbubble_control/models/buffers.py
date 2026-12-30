@@ -1,16 +1,21 @@
-from __future__ import annotations
 from dataclasses import dataclass, fields
-from typing import Annotated, TypeAlias, Union, Tuple, Optional
-import cupy as cp
+from typing import (
+    Annotated, TypeAlias, Union, Tuple,
+    Optional, TYPE_CHECKING, Any
+)
+
 import numpy as np
-from numba import cuda
-from numba.cuda.cudadrv.devicearray import DeviceNDArray
+
 from ..backends import BackendName
 
-# ---- Generic array aliases ----------
+if TYPE_CHECKING:
+    from cupy import ndarray as CuArray
+    from numba.cuda.cudadrv.devicearray import DeviceNDArray as CudaArray
+else:
+    CuArray = Any
+    CudaArray = Any
+
 HostArray: TypeAlias = np.ndarray
-CuArray: TypeAlias = cp.ndarray
-CudaArray: TypeAlias = DeviceNDArray
 BufferData: TypeAlias = Union[HostArray, CuArray, CudaArray]
 
 TimeArray: TypeAlias = Annotated[BufferData, "(NS,)"]
@@ -161,11 +166,18 @@ class BufferOps:
     def from_host_ary(self, src, *, stream=None):
         host = np.ascontiguousarray(src, dtype=src.dtype)
         if self.backend == BackendName.NUMBA:
+            from numba import cuda
+
             if stream is None:
                 stream = cuda.default_stream()
+
             return cuda.to_device(host, stream=stream)
+
         elif self.backend == BackendName.CUPY:
+            import cupy as cp
+
             return cp.asarray(host)
+
         elif self.backend == BackendName.NUMBA_CPU:
             return host.copy()  # Ez szándékos copy itt
 
@@ -193,9 +205,15 @@ class BufferOps:
 
     def _alloc(self, shape: Tuple[int, ...], dtype=np.float64) -> BufferData:
         if self.backend == BackendName.NUMBA:
+            from numba import cuda
+
             return cuda.device_array(shape, dtype)
+
         elif self.backend == BackendName.CUPY:
+            import cupy as cp
+
             return cp.empty(shape, dtype)
+
         elif self.backend == BackendName.NUMBA_CPU:
             return np.empty(shape, dtype)
     
