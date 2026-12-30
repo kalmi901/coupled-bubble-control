@@ -233,14 +233,13 @@ class CKM1D(Model):
         if b in self._available_backends and b == BackendName.NUMBA:
             from ..backends.numba.rkck45_coupled_numba_solver import solver
             if v == KernelVariant.SHARED:
-                from ..backends.numba.sysmtem_definitions.ckm1d_def import make_model
+                from ..backends.numba.system_definitions.ckm1d_def import make_model
                 from ..backends.numba.rkck45_coupled_numba_stepper import make_kernel
             elif v == KernelVariant.WARP:
-                from ..backends.numba.sysmtem_definitions.ckm1d_def_warp_sync import make_model
+                from ..backends.numba.system_definitions.ckm1d_def_warp_sync import make_model
                 from ..backends.numba.rkck45_coupled_numba_stepper_warp_sync import make_kernel
             else:
                 pass
-            #from ..backends.numba.sysmtem_definitions.ckm1d_def_warp_sync import make_model
             ode_fun, event_fun = make_model(self._model_spec, self._execution_spec, self._solver_spec,
                                             self._cuda_opts)
             kernel = make_kernel(ode_fun, event_fun,
