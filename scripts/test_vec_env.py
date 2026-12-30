@@ -37,4 +37,4 @@ if __name__ == "__main__":
 
     for steps in range(100):
         env.step(action=None)
-        #input()
+        input()

@@ -129,7 +129,7 @@ class SceneGenerator:
         if self.target_position == "random":
             target_positions = self._random_uniform_position_1D(num_scenes, dtype, device)
         elif self.target_position == "equidistant":
-            target_positions = self._equidistant_position_1D(self.initial_distance, num_scenes, dtype, device)
+            target_positions = self._equidistant_position_1D(self.target_distance, num_scenes, dtype, device)
         else:
             target_positions = self._expand_positions_1D(self.target_position, num_scenes, dtype, device)
 
@@ -300,7 +300,7 @@ class PosNBC1D(BubbleVecEnv):
             trajectory_buffer_store: str = "PosNBC1D",
             # Solver specifics
             backend: BackendName = BackendName.NUMBA,
-            variant: KernelVariant = KernelVariant.WARP,
+            variant: Optional[KernelVariant] = None,
             max_kernel_steps: int = int(1e6),
             kernel_steps: int = 2048,
             # CUDA options
@@ -658,6 +658,9 @@ class PosNBC1D(BubbleVecEnv):
         # Build interops
         self._build_interop_views()
 
+        if self.trajectory_buffer is not None:
+            self.trajectory_buffer.reset()
+
         # Info
         info = {}
 
@@ -697,7 +700,7 @@ class PosNBC1D(BubbleVecEnv):
 
         if sync_host:
             env_ids_np = env_ids.cpu().numpy()
-            self.model.runtime.host_buffers.state.actual_state[self.model.state_layout["X"], env_ids_np, :self.num_bubbles] = bubble_positions.cpu().numpy()
+            self.model.runtime.host_buffers.state.actual_state[self.model.state_layout["X"].base_offset, env_ids_np, :self.num_bubbles] = bubble_positions.cpu().numpy()
 
     @torch.no_grad()
     def close(self):
