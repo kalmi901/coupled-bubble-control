@@ -18,7 +18,7 @@ from coupledbubble_control.backends import BackendName, KernelVariant
 from experiment_config import *
 
 
-def get_backend(Config) -> BackendName:
+def get_backend(config: Config) -> BackendName:
     if config.backend is not None:
         return BackendName(config.backend)
 

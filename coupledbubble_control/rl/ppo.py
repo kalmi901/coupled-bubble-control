@@ -74,7 +74,7 @@ class PPO:
         self.seed = seed
         if self.seed is not None:
             self.generator.manual_seed(self.seed)
-        #torch.manual_seed(seed)
+            torch.manual_seed(seed)
         torch.backends.cudnn.deterministic = torch_deterministic
 
         # Attribures ---
@@ -96,7 +96,9 @@ class PPO:
         self.mini_batch_size = mini_batch_size
         self.batch_size = self.num_envs * self.rollout_steps       # = buffer_size
         self.num_update_epochs = num_update_epochs
-        self.iterations_per_epoch = self.iterations_per_epoch = self.batch_size // self.mini_batch_size
+        self.iterations_per_epoch = (
+            self.batch_size + self.mini_batch_size - 1
+        ) // self.mini_batch_size
         self.gradient_steps = self.num_update_epochs * self.iterations_per_epoch
 
         # The environment, neural network, and rollout buffer are placed on the same device.
