@@ -5,6 +5,8 @@ from typing import Optional, List, Literal, Union
 from coupledbubble_control.envs.common.specs import (
     ActionComponent, ObservationComponent, SpaceSchema)
 
+from coupledbubble_control.backends import CPUOpts as SolverCPUOpts
+
 __all__ = [
     "Experiment",
     "StaticEnvFeatures",
@@ -12,6 +14,7 @@ __all__ = [
     "ActionSpace",
     "ObservationSpace",
     "CUDAOpts",
+    "CPUTrainOpts"
 ]
 
 @dataclass
@@ -23,6 +26,12 @@ class CUDAOpts:
     kernel_steps: int = 4096
     max_kernel_steps: int = int(1e6)
     cupy_compiler: Literal["nvrtc", "nvcc"] = "nvrtc"
+
+@dataclass
+class CPUTrainOpts(SolverCPUOpts):
+    batch_size: int = 64
+    variant: Literal["batched", "batched_fused"] = "batched_fused"
+    lin_solver: Literal["dense_gauss", "dense_lapack", "matrix_free"] = "dense_gauss"
 
 @dataclass
 class Experiment:

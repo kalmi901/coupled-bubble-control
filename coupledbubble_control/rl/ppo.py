@@ -45,13 +45,30 @@ class PPO:
             num_update_epochs: int = 4,
             seed: int = 1,
             torch_deterministic: bool = True,
-            cuda: bool = True,
-            buffer_device: str = "cuda",
+            cuda: Optional[bool] = None,
+            buffer_device: Optional[str] = None,
             net_archs: Dict = default_net_arch,
             policy_type: str = "Beta",
             ) -> None:
+
+        # Device Selection
+        self.device = torch.device(venvs.device)
+        self.cuda = self.device.type == "cuda"
+
+        if cuda is not None and cuda != self.cuda:
+            raise ValueError(
+                "PPO device and environment device must match."
+            )
+
+        if self.cuda:
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA is unavailable")
+
+            if self.device.index is None:
+                self.device = torch.device(
+                    "cuda", torch.cuda.current_device()
+                )
         
-        self.device = torch.device("cuda" if torch.cuda.is_available() and cuda else "cpu")
         # Seeds ------
         self.generator = torch.Generator(device=self.device)
         self.seed = seed
@@ -81,7 +98,25 @@ class PPO:
         self.num_update_epochs = num_update_epochs
         self.iterations_per_epoch = self.iterations_per_epoch = self.batch_size // self.mini_batch_size
         self.gradient_steps = self.num_update_epochs * self.iterations_per_epoch
-        self.buffer_device = buffer_device
+
+        # The environment, neural network, and rollout buffer are placed on the same device.
+        if buffer_device is not None:
+            requested_device = torch.device(buffer_device)
+
+            if (
+                requested_device.type == "cuda"
+                and requested_device.index is None
+            ):
+                requested_device = torch.device(
+                    "cuda", torch.cuda.current_device()
+                )
+
+            if requested_device != self.device:
+                raise ValueError(
+                    "Rollout buffer and policy must use the same device."
+                )
+
+        self.buffer_device = str(self.device)
 
         # Neural Netwokrs ---
         self.policy_type = policy_type
@@ -141,7 +176,7 @@ class PPO:
         if not load_dir.exists():
             raise ValueError(f"{str(load_dir)} does not exist!")
         load_fname = str(load_dir / load_fname) + ".th"
-        policy_state_dict = torch.load(load_fname, weights_only=True)
+        policy_state_dict = torch.load(load_fname, map_location=self.device, weights_only=True)
         self.policy.load_state_dict(policy_state_dict)
 
 

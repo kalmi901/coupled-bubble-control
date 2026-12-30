@@ -1,5 +1,6 @@
 from __future__ import annotations
 import train_bootstrap
+import torch
 import yaml
 import tyro
 import sys
@@ -13,7 +14,15 @@ import traceback
 
 from coupledbubble_control.rl import PPO
 from coupledbubble_control.envs import PosNBC1D
+from coupledbubble_control.backends import BackendName, KernelVariant
 from experiment_config import *
+
+
+def get_backend(Config) -> BackendName:
+    if config.backend is not None:
+        return BackendName(config.backend)
+
+    return BackendName(config.cuda_opts.backend)
 
 
 @dataclass
@@ -84,6 +93,9 @@ class Config:
     hpar: Hyperparameters = field(default_factory=Hyperparameters)
     net: NetArch = field(default_factory=NetArch)
     cuda_opts: CUDAOpts = field(default_factory=CUDAOpts)
+    cpu_opts: CPUTrainOpts = field(default_factory=CPUTrainOpts)
+    backend: Optional[Literal["numba", "cupy", "numba_cpu"]] = None
+    torch_num_threads: Optional[int] = None
 
 
 def _pop_flag(argv: list[str], *names: str) -> Optional[str]:
@@ -207,7 +219,23 @@ def parse_config(argv: Optional[Sequence[str]] = None) -> Config:
 def make_envs(config, 
               collect_trajectories: bool = False,
               trajectory_dir: str = "./",
-              device: str = "cuda") -> PosNBC1D:
+              device: Optional[str] = None) -> PosNBC1D:
+
+    backend = get_backend(config)
+
+    is_cpu = backend == BackendName.NUMBA_CPU
+
+    variant = KernelVariant(
+        config.cpu_opts.variant
+        if is_cpu
+        else config.cuda_opts.variant
+    )
+
+    lin_solver = (
+        config.cpu_opts.lin_solver
+        if is_cpu
+        else "matrix_free"
+    )
     
     num_bubbles = config.stat.number_of_bubbles
     num_harmonics = config.dyn.number_of_harmonics
@@ -252,9 +280,11 @@ def make_envs(config,
         trajectory_resolution=trajectory_resolution,
         trajectory_buffer_store=str(trajectory_dir),
         render_env=config.exp.render_env,
-        # CUDA-backed-ops
-        backend=config.cuda_opts.backend,
-        variant=config.cuda_opts.variant,
+        # Backend options
+        backend=backend,
+        variant=variant,
+        lin_solver=lin_solver,
+        cpu_opts=config.cpu_opts if is_cpu else None,
         max_kernel_steps=config.cuda_opts.max_kernel_steps,
         kernel_steps=config.cuda_opts.kernel_steps,
         compiler=config.cuda_opts.cupy_compiler,
@@ -280,7 +310,6 @@ def make_model(config, venvs, model_dir):
         norm_adv=config.hpar.norm_adv,
         rollout_steps=config.hpar.rollout_steps,
         num_update_epochs=config.hpar.num_update_epochs,
-        cuda=True,
         torch_deterministic=True,
         seed=config.exp.seed,
         net_archs=config.net.to_dict(),
@@ -315,8 +344,7 @@ def train(config):
 
     train_venvs = make_envs(
         config,
-        collect_trajectories=False,
-        device="cuda"
+        collect_trajectories=False
     )
 
     model = make_model(config, train_venvs, model_dir)
@@ -381,8 +409,7 @@ def eval(config):
 
     eval_venvs = make_envs(
         config,
-        collect_trajectories=False,
-        device="cuda"
+        collect_trajectories=False
     )
 
     model = make_model(config, eval_venvs, model_dir)
@@ -412,8 +439,7 @@ def sample_trj(config):
     eval_venvs = make_envs(
         config,
         collect_trajectories=True,
-        trajectory_dir=trj_dir,
-        device="cuda"
+        trajectory_dir=trj_dir
     )
 
     model = make_model(config, eval_venvs, model_dir)
@@ -426,6 +452,10 @@ def sample_trj(config):
 
 if __name__ == "__main__":
     config = parse_config()
+
+    if config.torch_num_threads is not None:
+        torch.set_num_threads(config.torch_num_threads)
+
     print(config)
 
     if config.runmode == "train":
