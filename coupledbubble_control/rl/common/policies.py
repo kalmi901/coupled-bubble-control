@@ -130,7 +130,27 @@ class ActorCriticBetaPolicy(nn.Module):
     
     def value(self, x: torch.Tensor) -> torch.Tensor:
         return self.vf(self.features(x))
-    
+
+
+    def action(self, x: torch.Tensor, deterministic: bool = False) -> torch.Tensor:
+
+        f = self.features(x)
+        params = self.pi(x)
+
+        alpha, beta = torch.chunk(params, 2, dim=-1)
+
+        alpha = torch.nn.functional.softplus(alpha) + 1.0
+        beta = torch.nn.functional.softplus(beta) + 1.0
+
+        if deterministic:
+            a_unscaled = alpha / (alpha + beta)
+
+        else:
+            probs = torch.distributions.Beta(alpha, beta)
+            a_unscaled = probs.rsample()
+
+        return a_unscaled * self.action_scale + self.action_bias
+
 
     def forward(self, x: torch.Tensor, a: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, ...]:
         f = self.features(x)
