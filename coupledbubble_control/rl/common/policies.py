@@ -135,7 +135,7 @@ class ActorCriticBetaPolicy(nn.Module):
     def action(self, x: torch.Tensor, deterministic: bool = False) -> torch.Tensor:
 
         f = self.features(x)
-        params = self.pi(x)
+        params = self.pi(f)
 
         alpha, beta = torch.chunk(params, 2, dim=-1)
 
