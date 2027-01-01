@@ -4,6 +4,7 @@ import torch
 import yaml
 import tyro
 import sys
+from copy import deepcopy
 from pathlib import Path
 from dataclasses import dataclass, field, asdict, is_dataclass, fields
 from typing import List, Dict, Optional, Sequence, Literal, Any, Union
@@ -219,7 +220,8 @@ def parse_config(argv: Optional[Sequence[str]] = None) -> Config:
 def make_envs(config, 
               collect_trajectories: bool = False,
               trajectory_dir: str = "./",
-              device: Optional[str] = None) -> PosNBC1D:
+              device: Optional[str] = None,
+              collect_episode_metrics: bool = False) -> PosNBC1D:
 
     backend = get_backend(config)
 
@@ -277,6 +279,7 @@ def make_envs(config,
         # Experiement Properties
         seed=config.exp.seed,
         collect_trajectories=collect_trajectories,
+        collect_episode_metrics=collect_episode_metrics,
         trajectory_resolution=trajectory_resolution,
         trajectory_buffer_store=str(trajectory_dir),
         render_env=config.exp.render_env,
@@ -321,6 +324,77 @@ def make_model(config, venvs, model_dir):
 
     return model
 
+def run_evaluation(config: Config, model_name: str,
+                   model_dir: Path, metrics_dir: Path):
+
+    # Do not modify the original training config.
+    eval_config = deepcopy(config)
+
+    eval_config.runmode = "eval"
+    eval_config.model_name = model_name
+
+    # Evaluation-specific environment settings.
+    eval_config.exp.seed = config.exp.eval_seed
+    eval_config.exp.render_env = False
+    eval_config.exp.log_training = False
+
+    if config.exp.eval_num_envs is not None:
+
+        if config.exp.eval_num_envs <= 0:
+            raise ValueError("eval_num_envs must be positive.")
+
+        eval_config.hpar.num_envs = config.exp.eval_num_envs
+
+    eval_config.hpar.envs_per_block = min(
+        eval_config.hpar.envs_per_block,
+        eval_config.hpar.num_envs
+    )
+
+    eval_config.exp.eval_num_envs = eval_config.hpar.num_envs
+
+    # No training rollout memory is required here.
+    eval_config.hpar.rollout_steps = 1
+
+    # Create an independent evaluation environment.
+    eval_venvs = make_envs(
+        eval_config,
+        collect_trajectories=False,
+        collect_episode_metrics=True,
+    )
+
+    # Load the saved checkpoint.
+    model = make_model(
+        eval_config,
+        eval_venvs,
+        model_dir
+    )
+
+    mode = "det" if config.exp.eval_deterministic else "stoch"
+
+    metrics_fname = (
+        f"{model_name}"
+        f"_ev{config.exp.eval_seed}"
+        f"_{mode}"
+        f"_ne{eval_config.hpar.num_envs}"
+        f"_n{config.exp.eval_episodes}"
+    )
+
+    metrics_dir.mkdir(parents=True, exist_ok=True)
+    # Save the resolved evaluation configuration.
+    config_path =  metrics_dir / f"{metrics_fname}.yaml"
+
+    with config_path.open("w", encoding="utf-8") as f:
+        yaml.safe_dump( asdict(eval_config), f, sort_keys=False)
+
+    return model.predict(
+        total_episodes=config.exp.eval_episodes,
+        metrics_dir=metrics_dir,
+        metrics_fname=metrics_fname,
+        eval_seed=config.exp.eval_seed,
+        deterministic=config.exp.eval_deterministic,
+    )
+
+
 def preview(config):
     print("Environment simulation preview")
     config.exp.render_env = True
@@ -336,8 +410,15 @@ def preview(config):
 
 
 def train(config):
-    trial_name = config.exp.trial_name + \
-        f"_b{config.stat.number_of_bubbles:d}_epb{config.hpar.envs_per_block}_ne{config.hpar.num_envs}_id{int(time.time())}"
+    trial_name = (
+        config.exp.trial_name
+        + f"_b{config.stat.number_of_bubbles}"
+        + f"_epb{config.hpar.envs_per_block}"
+        + f"_ne{config.hpar.num_envs}"
+        + f"_ro{config.hpar.rollout_steps}"
+        + f"_s{config.exp.seed}"
+        + f"_id{int(time.time())}"
+    )
     root_dir  = Path(__file__).resolve().parent
     model_dir = root_dir / "models"
     metrics_dir = root_dir / "metrics"
@@ -386,39 +467,54 @@ def train(config):
         if save_model:
             model.save_model(trial_name, model_dir)
 
+            config_path = model_dir / f"{trial_name}.yaml"
+
+            with config_path.open("w", encoding="utf-8") as f:
+                yaml.safe_dump(
+                    asdict(config),
+                    f,
+                    sort_keys=False
+            )
+
     if save_model:
-        # Collect Statistics for saved model
+        # Release the training model and its buffers
+        # before constructing the evaluation model.
+        del model
+        del train_venvs
+
         try:
-            model.predict(
-                total_episodes=config.exp.eval_episodes,
+            run_evaluation(
+                config=config,
+                model_name=trial_name,
+                model_dir=model_dir,
                 metrics_dir=metrics_dir,
-                metrics_fname=trial_name)
+            )
+
         except KeyboardInterrupt:
             print("Evaluation interrupted by user.")
 
 
 def eval(config):
-    if config.model_name is not None:
-        trial_name = config.model_name
-    else:
-        trial_name = config.exp.trial_name + \
-            f"_b{config.stat.number_of_bubbles:d}_epb{config.hpar.envs_per_block}_ne{config.hpar.num_envs}_id{int(time.time())}"
-    root_dir  = Path(__file__).resolve().parent
+
+    if config.model_name is None:
+        raise ValueError(
+            "A saved model must be specified "
+            "in evaluation mode."
+        )
+
+    root_dir = Path(__file__).resolve().parent
+
     model_dir = root_dir / "models"
     metrics_dir = root_dir / "metrics"
 
-    eval_venvs = make_envs(
-        config,
-        collect_trajectories=False
-    )
-
-    model = make_model(config, eval_venvs, model_dir)
-
     try:
-        model.predict(
-            total_episodes=config.exp.eval_episodes,
+        run_evaluation(
+            config=config,
+            model_name=config.model_name,
+            model_dir=model_dir,
             metrics_dir=metrics_dir,
-            metrics_fname=trial_name)
+        )
+
     except KeyboardInterrupt:
         print("Evaluation interrupted by user.")
 

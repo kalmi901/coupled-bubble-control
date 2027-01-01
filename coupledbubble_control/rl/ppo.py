@@ -197,14 +197,13 @@ class PPO:
             if total_episodes is None:
                 raise ValueError("Fixed-scene evaluation requires total_episodes.")
 
-            # TODO
-            #return self._predict_fixed_scenes(
-            #    total_episodes=total_episodes,
-            #    eval_seed=eval_seed,
-            #    deterministic=deterministic,
-            #    metrics_dir=metrics_dir,
-            #    metrics_fname=metrics_fname,
-            #)
+            return self._predict_fixed_scenes(
+                total_episodes=total_episodes,
+                eval_seed=eval_seed,
+                deterministic=deterministic,
+                metrics_dir=metrics_dir,
+                metrics_fname=metrics_fname,
+            )
         
         self.policy.eval()
         # --- SAMPLING ---
@@ -215,7 +214,7 @@ class PPO:
 
         while True:
             with torch.no_grad():
-                actions, _, _, _ = self.policy.action(obs, deterministic=deterministic)
+                actions = self.policy.action(obs, deterministic=deterministic)
             
             obs, _, _, _, infos = self.venvs.step(actions)
 
@@ -488,7 +487,6 @@ class PPO:
             print(f"Evaluation metrics saved: {path}")
 
         return data
-
 
 
     def learn(self,
