@@ -10,11 +10,14 @@ exp:
   project_name: "3B_DistanceControl"
   trial_name: "PA_PS_Control"
   total_timesteps: 60000000
-  eval_episodes: 10000
   num_saved_trajectories: 10000
   log_frequency: 1
   log_training: true
   seed: 42
+  eval_episodes: 10000
+  eval_seed: 12345
+  eval_deterministic: false
+  eval_num_envs: 1024
 
 stat:
   number_of_bubbles: 3

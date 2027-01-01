@@ -40,6 +40,9 @@ class Experiment:
     trial_name: str = "PA_PS_Control"
     total_timesteps: int = int(5e6)
     eval_episodes: int = int(1e4)
+    eval_seed: int = 12345
+    eval_deterministic: bool = False
+    eval_num_envs: Optional[int] = None
     num_saved_trajectories: int = int(5e3)
     trajectory_resolution: int = 128
     log_frequency: int = 1
