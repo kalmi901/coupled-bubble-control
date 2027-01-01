@@ -40,7 +40,7 @@ from .bubble_vec_env import BubbleVecEnv
 # MATHEMATICAL MODEL
 from ..models import CKM1D
 from ..models import MaterialProperties
-from ..backends import BackendName, KernelVariant
+from ..backends import BackendName, KernelVariant, CPUOpts
 
 
 class SceneGenerator:
@@ -129,7 +129,7 @@ class SceneGenerator:
         if self.target_position == "random":
             target_positions = self._random_uniform_position_1D(num_scenes, dtype, device)
         elif self.target_position == "equidistant":
-            target_positions = self._equidistant_position_1D(self.initial_distance, num_scenes, dtype, device)
+            target_positions = self._equidistant_position_1D(self.target_distance, num_scenes, dtype, device)
         else:
             target_positions = self._expand_positions_1D(self.target_position, num_scenes, dtype, device)
 
@@ -298,18 +298,65 @@ class PosNBC1D(BubbleVecEnv):
             collect_trajectories: bool = True,
             trajectory_resolution: int = 128,
             trajectory_buffer_store: str = "PosNBC1D",
-            # CUDA solver specifics
+            # Solver specifics
             backend: BackendName = BackendName.NUMBA,
-            variant: KernelVariant = KernelVariant.WARP,
+            variant: Optional[KernelVariant] = None,
             max_kernel_steps: int = int(1e6),
             kernel_steps: int = 2048,
-            # CUDA-OPTS
+            # CUDA options
             compiler: Literal["nvrtc", "nvcc"] = "nvrtc",
             max_registers: Optional[int] = None,
             fastmath: bool = True,
             cuda_mode: Literal["debug", "profile", "release"] = "release",
-            device: str = "cuda",
+            # Runtime device
+            device: Optional[str] = None,
+            # CPU options
+            cpu_opts: Optional[CPUOpts] = None,
+            lin_solver: Optional[
+                Literal["dense_lapack", "dense_gauss", "matrix_free"]] = None,
             ) -> None:
+
+        backend = BackendName(backend)
+        is_cpu = backend == BackendName.NUMBA_CPU
+        expected_device = "cpu" if is_cpu else "cuda"
+
+        if device is None:
+            device = expected_device
+
+        device = str(torch.device(device))
+
+        if torch.device(device).type != expected_device:
+            raise ValueError(
+                f"Backend {backend.value} requires "
+                f"{expected_device} tensors, got {device}"
+            )
+
+        if variant is None:
+            variant = (
+                KernelVariant.BATCHED_FUSED
+                if is_cpu
+                else KernelVariant.WARP
+            )
+        else:
+            variant = KernelVariant(variant)
+
+        valid_variants = (
+            (KernelVariant.BATCHED, KernelVariant.BATCHED_FUSED)
+            if is_cpu
+            else (KernelVariant.SHARED, KernelVariant.WARP)
+        )
+
+        if variant not in valid_variants:
+            raise ValueError(
+                f"Variant {variant.value} is incompatible "
+                f"with backend {backend.value}"
+            )
+
+        if is_cpu and cpu_opts is None:
+            cpu_opts = CPUOpts(batch_size=64)
+
+        if lin_solver is None:
+            lin_solver = "dense_gauss" if is_cpu else "matrix_free"
         
         # -- Action anb Observation space --
         if action_space_schema is None:
@@ -396,7 +443,7 @@ class PosNBC1D(BubbleVecEnv):
 
         self.model = CKM1D(
             num_systems = self.num_envs,
-            systems_per_block = self.envs_per_block,
+            systems_per_block = 1 if is_cpu else self.envs_per_block,
             units_per_system  = num_bubbles,
             num_components = num_components,
             acoustic_field = acoustic_field,
@@ -414,7 +461,9 @@ class PosNBC1D(BubbleVecEnv):
             cuda_mode = cuda_mode,
             compiler = compiler,
             max_registers = max_registers,
-            fastmath = fastmath
+            fastmath = fastmath,
+            cpu_opts = cpu_opts,
+            lin_solver = lin_solver
         )
 
         self.solver_kwargs = {
@@ -550,12 +599,49 @@ class PosNBC1D(BubbleVecEnv):
                 device="cpu")
         
         # -- Initialize Host Buffers --
-        self.model.runtime.host_buffers.state.actual_state[self.model.state_layout["R"].base_offset, :, :self.num_bubbles] = 1.0   # Radius
-        self.model.runtime.host_buffers.state.actual_state[self.model.state_layout["X"].base_offset, :, :self.num_bubbles] = bubble_positions.numpy()
-        self.model.runtime.host_buffers.state.actual_state[self.model.state_layout["U"].base_offset, :, :self.num_bubbles] = 0.0   # Wall Velocity
-        self.model.runtime.host_buffers.state.actual_state[self.model.state_layout["V"].base_offset, :, :self.num_bubbles] = 0.0   # Translational Velocity
-        self.model.runtime.host_buffers.state.time_end[:] = self.time_step_length
-        self.model._ensure_buffers()    # Call to create device buffers
+        hb = self.model.runtime.host_buffers
+
+        # Reset State buffers
+        hb.state.actual_state[self.model.state_layout["R"].base_offset, :, :self.num_bubbles] = 1.0   # Radius
+        hb.state.actual_state[self.model.state_layout["X"].base_offset, :, :self.num_bubbles] = bubble_positions.numpy()
+        hb.state.actual_state[self.model.state_layout["U"].base_offset, :, :self.num_bubbles] = 0.0   # Wall Velocity
+        hb.state.actual_state[self.model.state_layout["V"].base_offset, :, :self.num_bubbles] = 0.0   # Translational Velocity
+
+        # Reset time buffers
+        hb.state.actual_time.fill(0.0)
+        hb.state.time_begin.fill(0.0)
+        hb.state.time_step.fill(1e-6)
+        hb.state.time_end.fill(self.time_step_length)
+
+        # Reset status buffers
+        hb.status.status_flags.fill(0)
+        hb.status.actual_event.fill(-1.0)
+        hb.status.total_steps.fill(0)
+        hb.status.rejected_steps.fill(0)
+        hb.status.convergece_success.fill(0)
+        hb.status.convergence_failures.fill(0)
+
+        # Reset dense output
+        hb.dense.dense_index.fill(0)
+        hb.dense.dense_time.fill(0.0)
+        hb.dense.dense_state.fill(0.0)
+
+        already_initialized = self.model.runtime.device_buffers is not None
+
+        self.model._ensure_buffers()    # Call to create and fill device buffers
+
+        if already_initialized:
+            # Sync host-to device buffers (ensure buffers copy only on the first call)
+            db = self.model.runtime.device_buffers
+
+            for src, dst in (
+                (hb.state, db.state),
+                (hb.params, db.params),
+                (hb.dense, db.dense),
+                (hb.status, db.status),
+            ):
+                self.model.buffer_ops.sync_to_device(src, dst)
+
 
         # -- Update Observation Buffers --
         # TODO: adaptive buffer!
@@ -571,6 +657,9 @@ class PosNBC1D(BubbleVecEnv):
 
         # Build interops
         self._build_interop_views()
+
+        if self.trajectory_buffer is not None:
+            self.trajectory_buffer.reset()
 
         # Info
         info = {}
@@ -611,7 +700,7 @@ class PosNBC1D(BubbleVecEnv):
 
         if sync_host:
             env_ids_np = env_ids.cpu().numpy()
-            self.model.runtime.host_buffers.state.actual_state[self.model.state_layout["X"], env_ids_np, :self.num_bubbles] = bubble_positions.cpu().numpy()
+            self.model.runtime.host_buffers.state.actual_state[self.model.state_layout["X"].base_offset, env_ids_np, :self.num_bubbles] = bubble_positions.cpu().numpy()
 
     @torch.no_grad()
     def close(self):
@@ -733,7 +822,7 @@ class PosNBC1D(BubbleVecEnv):
         # pytorch interop!
         tbuf = self._interop["control_params"].view(self.num_components * 4, self.num_envs)
         self._actions = actions
-        a64 = actions.to(device=tbuf.device, dtype=torch.float64)
+        a64 = actions.to(device=tbuf.device, dtype=torch.float64, copy=True)
         scales = getattr(self, "_action_scales", None)
         if scales is None:
             scales = torch.as_tensor(self._action_map._scales, dtype=torch.float64, device=a64.device)
@@ -745,7 +834,6 @@ class PosNBC1D(BubbleVecEnv):
 
         a64.mul_(scales)
         a64 = a64.transpose(0, 1)
-        #a64.transpose_(0, 1)
         tbuf.index_copy_(0, dev_idx, a64)
 
     def step_physics(self):
@@ -771,7 +859,7 @@ class PosNBC1D(BubbleVecEnv):
     @torch.no_grad()
     def check_termination(self):
         # 1) Check and Reset Status
-        self._failure = (self._interop["status_flags"] != 1).squeeze()
+        self._failure = self._interop["status_flags"] != 1
         self._interop["status_flags"].zero_()
 
         # 2) Episode success

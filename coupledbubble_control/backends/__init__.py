@@ -1,13 +1,20 @@
 from .cuda_opts import CUDAOpts
+from .cpu_opts import CPUOpts
 from enum import Enum
 
 class BackendName(str, Enum):
     CUPY        = "cupy"
     NUMBA       = "numba"
+    NUMBA_CPU   = "numba_cpu"
 
 class KernelVariant(str, Enum):
+    # GPU
     WARP       = "warp"
     SHARED     = "shared"
+
+    # CPU
+    BATCHED    = "batched"
+    BATCHED_FUSED = "batched_fused"
 
 
 def get_current_device_name() -> str:

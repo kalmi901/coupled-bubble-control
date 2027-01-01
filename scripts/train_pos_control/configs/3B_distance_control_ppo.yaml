@@ -23,7 +23,7 @@ stat:
   max_steps_per_episode: 128
   initial_position: "random"
   target_position: "random"
-  intial_distance: null            # null <--> None
+  initial_distance: null            # null <--> None
   final_distance: null
   alignment: "center"
   distance_range: [0.1, 0.5]       # Min distance is set empirically, max distance used to set a small margin of 0.05 lambda at the domain edges
@@ -80,3 +80,26 @@ hpar:
   target_kl: null
   norm_adv: false
   policy: "Beta"                # Used due to the bounded action space
+
+# Execution backend
+backend: "numba"
+torch_num_threads: null
+
+# GPU solver configuration
+cuda_opts:
+  variant: "warp"
+  cuda_mode: "release"
+  max_registers: 128
+  kernel_steps: 4096
+  max_kernel_steps: 1000000
+  cupy_compiler: "nvrtc"
+
+# CPU solver configuration
+cpu_opts:
+  variant: "batched_fused"
+  lin_solver: "dense_gauss"
+  batch_size: 64
+  num_threads: 8
+  parallel: true
+  fastmath: false
+  profile: false

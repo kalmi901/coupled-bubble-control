@@ -12,6 +12,13 @@ import torch
 
 import matplotlib.pyplot as plt
 
+def _to_numpy(x):
+    if isinstance(x, torch.Tensor):
+        return x.detach().cpu().numpy()
+
+    return np.asarray(x)
+
+
 @dataclass
 class Trajectory:
     env_id: int
@@ -102,24 +109,24 @@ class TrajectorBuffer:
             dense_states: torch.Tensor
     ) -> None:
         
-        obs = observations.cpu().numpy()
-        act = actions.cpu().numpy()
-        rew = rewards.cpu().numpy().reshape(-1)
+        obs = _to_numpy(observations)
+        act = _to_numpy(actions)
+        rew = _to_numpy(rewards.reshape(-1))
 
-        db_index = dense_index.cpu().numpy()
-        db_time  = dense_time.cpu().numpy()
-        db_states = dense_states.cpu().numpy()
+        db_index = _to_numpy(dense_index)
+        db_time  = _to_numpy(dense_time)
+        db_states = _to_numpy(dense_states)
 
         for env_id in range(self._num_envs):
             trj = self._trajector_container[env_id]
-            trj.observations.append(obs[env_id])
-            trj.actions.append(act[env_id])
-            trj.rewards.append(rew[env_id])
+            trj.observations.append(obs[env_id].copy())
+            trj.actions.append(act[env_id].copy())
+            trj.rewards.append(rew[env_id].copy())
 
             npts = db_index[env_id]
-            trj.dense_time.append(db_time[:npts, env_id])
+            trj.dense_time.append(db_time[:npts, env_id].copy())
             for idx in self._state_index:
-                trj.dense_states[idx].append(db_states[:npts, idx, env_id, :self._num_units])
+                trj.dense_states[idx].append(db_states[:npts, idx, env_id, :self._num_units].copy())
 
         # ! Reset dense-buffers in-place
         dense_index.zero_()
@@ -134,23 +141,30 @@ class TrajectorBuffer:
             episode_rewards,
             equilibrium_radii):
         
-        final_obs = final_observations.cpu().numpy()
-        ep_len = episode_lengths.cpu().numpy()
-        ep_rew = episode_rewards.cpu().numpy()
-        eq_radii = np.asanyarray(equilibrium_radii, dtype=np.float32)
+        final_obs = _to_numpy(final_observations)
+        ep_len = _to_numpy(episode_lengths)
+        ep_rew = _to_numpy(episode_rewards)
+        eq_radii = np.asarray(
+            _to_numpy(equilibrium_radii),
+            dtype=np.float32
+        )
 
         print("Trj buffer end episode")
 
-        for i, env_id in enumerate(env_ids):
+        for i, env_id in enumerate(_to_numpy(env_ids)):
             trj = self._trajector_container[int(env_id)]
-            trj.observations.append(final_obs[i])
-            trj.episode_length = ep_len[i]
-            trj.episode_reward = ep_rew[i]
-            trj.equilibrium_radii = eq_radii[i]
+            trj.observations.append(final_obs[i].copy())
+            trj.episode_length = int(ep_len[i])
+            trj.episode_reward = float(ep_rew[i])
+            trj.equilibrium_radii = eq_radii[i].copy()
 
             episode_id = self.episode_count
             self._zarr_writer.write(episode_id, trj)
             self.episode_count +=1
+            trj.clear()
+
+    def reset(self) -> None:
+        for trj in self._trajector_container.values():
             trj.clear()
 
 
