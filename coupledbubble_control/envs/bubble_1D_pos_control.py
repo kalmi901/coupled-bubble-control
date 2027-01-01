@@ -41,6 +41,10 @@ from .bubble_vec_env import BubbleVecEnv
 from ..models import CKM1D
 from ..models import MaterialProperties
 from ..backends import BackendName, KernelVariant, CPUOpts
+from ..backends.common.solver_status import (
+    SUCCESS as SOLVER_SUCCESS,
+    EVENT_TERMINAL
+)
 
 
 class SceneGenerator:
@@ -93,6 +97,10 @@ class SceneGenerator:
         # -- Random Generator --
         self._seed = seed
         self._generators = {}
+
+    def reseed(self, seed: int) -> None:
+        self._seed = seed
+        self._generators.clear()
 
     def _get_generator(self, device):
         device = torch.device(device)
@@ -296,6 +304,7 @@ class PosNBC1D(BubbleVecEnv):
             # Render & Trajectory buffer properties
             render_env: bool = False,
             collect_trajectories: bool = True,
+            collect_episode_metrics: bool = False,
             trajectory_resolution: int = 128,
             trajectory_buffer_store: str = "PosNBC1D",
             # Solver specifics
@@ -523,6 +532,7 @@ class PosNBC1D(BubbleVecEnv):
         # -- Render & Trajector buffer properties
         self._render_env = render_env
         self._collect_trajectories = collect_trajectories
+        self.collect_episode_metrics = collect_episode_metrics
         # TODO: general metadata!!
         self.trajectory_buffer = TrajectorBuffer(
             num_envs=self.num_envs,
@@ -588,9 +598,13 @@ class PosNBC1D(BubbleVecEnv):
 
 
     @torch.no_grad()
-    def reset(self, **kwargs):
+    def reset(self, *, scene_seed: Optional[int] = None, **kwargs):
         """ Reset Host Buffers State and initialize buffers & counters 
         Note: the device buffers copy host buffer values on initialization, explicit copy not required """
+
+        if scene_seed is not None:
+            self.scene_generator.reseed(scene_seed)
+        
         bubble_positions, \
         target_positions   \
             = self.scene_generator.generate_new_scenes(
@@ -655,6 +669,9 @@ class PosNBC1D(BubbleVecEnv):
         self.algo_steps     = torch.zeros(size=(self.num_envs, ), dtype=torch.long, device=self.device)
         self.total_rewards  = torch.zeros(size=(self.num_envs, ), dtype=torch.float32, device=self.device)
 
+        if self.collect_episode_metrics:
+            self._initial_mean_error = self.target_distance.mean(dim=1)
+
         # Build interops
         self._build_interop_views()
 
@@ -697,6 +714,8 @@ class PosNBC1D(BubbleVecEnv):
         # -- Reset Metrics and Counters --
         self.algo_steps[env_ids] = 0
         self.total_rewards[env_ids] = 0.0
+        if self.collect_episode_metrics:
+            self._initial_mean_error[env_ids] = self.target_distance[env_ids].mean(dim=1)
 
         if sync_host:
             env_ids_np = env_ids.cpu().numpy()
@@ -859,8 +878,12 @@ class PosNBC1D(BubbleVecEnv):
     @torch.no_grad()
     def check_termination(self):
         # 1) Check and Reset Status
-        self._failure = self._interop["status_flags"] != 1
-        self._interop["status_flags"].zero_()
+        status = self._interop["status_flags"]
+        if self.collect_episode_metrics:
+            self._last_solver_status = status.clone()
+
+        self._failure = status != SOLVER_SUCCESS
+        status.zero_()
 
         # 2) Episode success
         if self.apply_termination:
@@ -926,6 +949,47 @@ class PosNBC1D(BubbleVecEnv):
                 "episode_return"    : self.total_rewards[done_env_idx].clone(),
                 "episode_length"    : self.algo_steps[done_env_idx].clone()
             }
+
+            if self.collect_episode_metrics:
+                status = self._last_solver_status[done_env_idx]
+                collision = status == EVENT_TERMINAL
+
+                solver_failure = (
+                    (status != SOLVER_SUCCESS)
+                    & ~collision
+                )
+
+                failure = collision | solver_failure
+
+                success = (
+                    self._success[done_env_idx]
+                    & ~failure
+                )
+
+                timeout = (
+                    self._time_outs[done_env_idx]
+                    & ~failure
+                    & ~success
+                )
+
+                final_error = self.target_distance[done_env_idx]
+
+                info.update({
+                    "success": success,
+                    "timeout": timeout,
+                    "collision": collision,
+                    "solver_failure": solver_failure,
+                    "solver_status": status,
+
+                    "initial_mean_error":
+                        self._initial_mean_error[done_env_idx],
+
+                    "final_mean_error":
+                        final_error.mean(dim=1),
+
+                    "final_max_error":
+                        final_error.amax(dim=1),
+                })
 
             if self.trajectory_buffer is not None:
                 self.trajectory_buffer.end_episode(
