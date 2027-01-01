@@ -186,10 +186,25 @@ class PPO:
                total_timesteps: Optional[int] = None,
                total_episodes: Optional[int] = None,
                metrics_dir: Optional[Path] = None,
-               metrics_fname: Optional[str] = None):
+               metrics_fname: Optional[str] = None,
+               eval_seed: Optional[int] = None,
+               deterministic: bool = False):
 
         if (total_timesteps is None) == (total_episodes is None):
             raise ValueError("Exactly one of 'total_timesteps' or 'total_episodes' must be specified.")
+
+        if eval_seed is not None:
+            if total_episodes is None:
+                raise ValueError("Fixed-scene evaluation requires total_episodes.")
+
+            # TODO
+            #return self._predict_fixed_scenes(
+            #    total_episodes=total_episodes,
+            #    eval_seed=eval_seed,
+            #    deterministic=deterministic,
+            #    metrics_dir=metrics_dir,
+            #    metrics_fname=metrics_fname,
+            #)
         
         self.policy.eval()
         # --- SAMPLING ---
@@ -200,7 +215,7 @@ class PPO:
 
         while True:
             with torch.no_grad():
-                actions, _, _, _ = self.policy(obs)
+                actions, _, _, _ = self.policy.action(obs, deterministic=deterministic)
             
             obs, _, _, _, infos = self.venvs.step(actions)
 
@@ -253,6 +268,227 @@ class PPO:
                 )
             
         self.venvs.close()
+
+
+    @torch.no_grad()
+    def _predict_fixed_scenes(
+            self,
+            total_episodes: int,
+            eval_seed: int,
+            deterministic: bool = False,
+            metrics_dir: Optional[Path] = None,
+            metrics_fname: Optional[str] = None
+            ):
+
+        if total_episodes <= 0:
+            raise ValueError("total_episodes must be positive.")
+
+        if not getattr(self.venvs, "collect_episode_metrics", False):
+            raise ValueError(
+                "Fixed-scene evaluation requires "
+                "collect_episode_metrics=True."
+            )
+
+        if self.venvs.trajectory_buffer is not None:
+            raise ValueError(
+                "Disable trajectory collection "
+                "during fixed-scene evaluation."
+            )
+
+        if metrics_fname is not None and metrics_dir is None:
+            raise ValueError(
+                "metrics_dir must be provided "
+                "when metrics_fname is set."
+            )
+
+        self.policy.eval()
+
+        fields = (
+            "episode_return",
+            "episode_length",
+            "success",
+            "timeout",
+            "collision",
+            "solver_failure",
+            "solver_status",
+            "initial_mean_error",
+            "final_mean_error",
+            "final_max_error",
+        )
+
+        headers = (
+            "episode_returns",
+            "episode_lengths",
+            *fields[2:],
+            "scene_seed",
+            "env_id",
+            "episode_id",
+        )
+
+        results = []
+
+        episodes = 0
+        batch_id = 0
+
+        try:
+
+            while episodes < total_episodes:
+
+                # Number of scenes required in this batch.
+                count = min(
+                    self.num_envs,
+                    total_episodes - episodes
+                )
+
+                scene_seed = eval_seed + batch_id
+
+                # Reset policy RNG and scene RNG.
+                torch.manual_seed(scene_seed)
+
+                obs, _ = self.venvs.reset(
+                    scene_seed=scene_seed
+                )
+
+                seen = np.zeros(
+                    self.num_envs,
+                    dtype=bool
+                )
+
+                # One row per predefined initial scene.
+                batch_data = np.full(
+                    (count, len(headers)),
+                    np.nan,
+                    dtype=np.float64
+                )
+
+                batch_data[:, -3] = scene_seed
+                batch_data[:, -2] = np.arange(count)
+                batch_data[:, -1] = (
+                    episodes + np.arange(count)
+                )
+
+                # Every first episode must terminate
+                # within the configured episode horizon.
+                for _ in range(self.venvs.episode_length):
+
+                    actions = self.policy.action(
+                        obs,
+                        deterministic=deterministic
+                    )
+
+                    obs, _, _, _, info = (
+                        self.venvs.step(actions)
+                    )
+
+                    if "dones" not in info:
+                        continue
+
+                    done_ids = (
+                        info["dones"].cpu().numpy()
+                    )
+
+                    # Take only the first completed episode
+                    # of each selected environment.
+                    selected = (
+                        (done_ids < count)
+                        & ~seen[done_ids]
+                    )
+
+                    env_ids = done_ids[selected]
+
+                    if env_ids.size == 0:
+                        continue
+
+                    values = np.column_stack([
+                        info[key].cpu().numpy()[selected]
+                        for key in fields
+                    ])
+
+                    batch_data[
+                        env_ids, :len(fields)
+                    ] = values
+
+                    seen[env_ids] = True
+
+                    if seen[:count].all():
+                        break
+
+                if not seen[:count].all():
+                    raise RuntimeError(
+                        "Some evaluation scenes "
+                        "did not terminate."
+                    )
+
+                # Validate mutually exclusive outcomes.
+                outcomes = batch_data[:, 2:6]
+
+                if not np.all(outcomes.sum(axis=1) == 1):
+                    raise RuntimeError(
+                        "Invalid episode outcome classification."
+                    )
+
+                results.append(batch_data)
+
+                episodes += count
+                batch_id += 1
+
+                print(
+                    f"Evaluation: "
+                    f"{episodes}/{total_episodes} episodes"
+                )
+
+        finally:
+            self.venvs.close()
+
+        data = np.concatenate(results, axis=0)
+
+        # --- Aggregate statistics ---
+        print("-------------------------------------------")
+        print(f"Number of episodes: {len(data)}")
+        print(
+            f"Episode return: "
+            f"{data[:, 0].mean():.3f} "
+            f"+/- {data[:, 0].std():.3f}"
+        )
+        print(
+            f"Episode length: "
+            f"{data[:, 1].mean():.3f} "
+            f"+/- {data[:, 1].std():.3f}"
+        )
+
+        print(f"Success rate: {data[:, 2].mean():.2%}")
+        print(f"Timeout rate: {data[:, 3].mean():.2%}")
+        print(f"Collision rate: {data[:, 4].mean():.2%}")
+        print(f"Solver failure rate: {data[:, 5].mean():.2%}")
+        print("-------------------------------------------")
+
+        # --- Save raw episode records ---
+        if metrics_fname is not None:
+            if metrics_dir is None:
+                raise ValueError("'metrics_dir' must be provided when 'metrics_fname' is set.")
+            metrics_dir.mkdir(parents=True, exist_ok=True)
+            path = metrics_dir / f"{metrics_fname}.csv"
+
+            formats = (
+                ["%.6f", "%d"]
+                + ["%d"] * 5
+                + ["%.9g"] * 3
+                + ["%d"] * 3
+            )
+
+            np.savetxt(
+                fname=path,
+                X=data,
+                delimiter=",",
+                header=",".join(headers),
+                comments="",
+                fmt=formats,
+            )
+
+            print(f"Evaluation metrics saved: {path}")
+
+        return data
+
 
 
     def learn(self,
